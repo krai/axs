@@ -11,16 +11,30 @@ import sys
 from copy import deepcopy
 
 
-INERT_EXPRESSION_PARTS = { 'action_name': '0', 'pos_params': '1', 'named_params': '2' }
+EXPRESSION_MARKER = '@'      # an expression is a list [ '@', action_name, pos_params, named_params ], the last two optional
+EXPRESSION_PARTS  = { 'action_name': '1', 'pos_params': '2', 'named_params': '3' }
+
+def is_expression(value):
+    """Return whether a value is an expression: a list whose first element is the marker '@' (see ParamSource).
+    """
+    return type(value)==list and len(value)>0 and value[0]==EXPRESSION_MARKER
+
+
+class Inert:
+    """Annotate a parameter of an action with Inert to have it receive its value as stored, with no expression in it fired:
+        for actions that interpret data later (execute's pipeline) or store it (plant's values).
+    """
+
 
 def split_key_path(key_path):
     """Turn a key path given as a dot-separated string or as a list into a new list of keys.
-        In a path into an inert expression (whose first key starts with '@'), the second key may name a part of the expression
-        instead of giving its index: action_name, pos_params or named_params stand for 0, 1 and 2.
+        After a key '@' (the expression itself, unfired), the next key may name a part of the expression
+        instead of giving its index: action_name, pos_params or named_params stand for 1, 2 and 3.
     """
     key_path = key_path.split('.') if type(key_path)==str else list(key_path)
-    if len(key_path)>1 and str(key_path[0]).startswith('@') and key_path[1] in INERT_EXPRESSION_PARTS:
-        key_path[1] = INERT_EXPRESSION_PARTS[ key_path[1] ]
+    for position in range(1, len(key_path)):
+        if key_path[position-1]==EXPRESSION_MARKER and key_path[position] in EXPRESSION_PARTS:
+            key_path[position] = EXPRESSION_PARTS[ key_path[position] ]
     return key_path
 
 
@@ -32,18 +46,20 @@ def looks_like_index(key_syllable):
 
 def new_container(next_key_syllable):
     """Return the empty structure to create for a missing level, judging by the key that will address into it:
-        a list for a position, a dictionary otherwise (including when no key follows).
+        an expression with empty slots for '@', a list for a position, a dictionary otherwise (including when no key follows).
     """
+    if next_key_syllable==EXPRESSION_MARKER:
+        return [ EXPRESSION_MARKER, None, [], {} ]
     return [] if next_key_syllable is not None and looks_like_index(next_key_syllable) else {}
 
 
-def fill_expression_slots(inert_expression):
-    """Give the parameter slots of an inert expression (a list) their known types where padding has left None:
-        slot 1 (pos_params) becomes a list, slot 2 (named_params) a dictionary.
+def fill_expression_slots(expression):
+    """Give the parameter slots of an expression their known types where padding has left None:
+        slot 2 (pos_params) becomes a list, slot 3 (named_params) a dictionary.
     """
-    for slot, empty_structure in ( (1, []), (2, {}) ):
-        if len(inert_expression) > slot and inert_expression[slot] is None:
-            inert_expression[slot] = empty_structure
+    for slot, empty_structure in ( (2, []), (3, {}) ):
+        if len(expression) > slot and expression[slot] is None:
+            expression[slot] = empty_structure
 
 
 def index_into(struct_ptr, key_syllable, vivify=False):
@@ -131,9 +147,10 @@ class ParamSource:
         own_data() is the exception: it is the data of the very object it is called on, so on an override, that override's data.
         Parameters whose names start with '_' are looked up through overrides, down to and including that object.
 
-        A parameter can also be given as an inert expression: a key '@name' holding [action_name], [action_name, pos_params] or
-        [action_name, pos_params, named_params]. Looking up 'name' fires it at the first layer that has it (see __getitem__()),
-        unless a layer above gives 'name' plainly. Looking up '@name' itself returns the expression, unfired, as plain data.
+        Any value in stored data can be an expression: a list [ '@', action_name, pos_params, named_params ], the last two optional.
+        It stays inert until its value is reached (by name, by path, or as an argument), and is then fired on the asking object,
+        every expression inside a reached value included. Values computed by firing are taken as they are. A key '@' in a path
+        reaches the expression itself, unfired: dig('volume.@.named_params'). Parameters annotated Inert receive values unfired.
 
         BEWARE: values are returned by reference, and edits made directly on them are not tracked. Appending to
         or otherwise changing a value obtained from __getitem__(), get() or dig() changes it wherever it lives:
@@ -178,7 +195,7 @@ class ParamSource:
         return self.name
 
 
-    def set_own_data(self, own_data=None):
+    def set_own_data(self, own_data: Inert = None):
         """Replace this object's own data with the given dictionary, or with an empty one if None is given.
             The dictionary is held by reference, not copied. The data of an override cannot be replaced after its creation.
             Returns the object itself, so that calls can be chained.
@@ -347,7 +364,7 @@ class ParamSource:
         own_data = self.own_data()
         if param_name not in own_data:
             try:
-                own_data[param_name] = deepcopy( self.__getitem__(param_name) )
+                own_data[param_name] = deepcopy( self._stored_value(param_name) )      # expressions are copied, not fired
                 self.bump_data_version()
             except KeyError:
                 return None
@@ -355,44 +372,56 @@ class ParamSource:
 
 
     def __getitem__(self, param_name):
-        """Return the value of a parameter, by reference, from the first object in the hierarchy that has it (see provider_of()).
+        """Return the value of a parameter from the first object in the hierarchy that has it (see provider_of()),
+            with any expressions in it fired on this object (see _resolved()); a value without expressions is returned by reference.
             Parameters whose names start with '_' are only looked up in this object's own data, and through overrides
             (see override_chain_generator()). Parameter names are converted to strings. Raises KeyError if the parameter is missing.
-            A layer that has an inert expression '@name' instead of 'name' provides the result of firing it on this object
-            (see fire_inert_expression()); a layer that has both is an error. Asking for '@name' returns the expression itself.
+        """
+        param_name = str(param_name)
+        return self._resolved( self._stored_value(param_name), param_name, self.provider_of(param_name) )
+
+
+    def _stored_value(self, param_name):
+        """Return the value of a parameter as stored, by reference, with no expression in it fired.
+            Raises KeyError if the parameter is missing.
         """
         param_name  = str(param_name)
         provider    = self.provider_of(param_name)
         record_dependency(self, param_name, provider)
         if provider is None:
             raise KeyError(param_name)
+        return provider.own_data()[param_name]
 
-        provider_data   = provider.own_data()
-        inert_name      = '@' + param_name
-        if not param_name.startswith('@') and inert_name in provider_data:
-            if param_name in provider_data:
-                raise ValueError(f"[{provider.get_name()}] has both '{param_name}' and '{inert_name}': only one of them is allowed")
-            return self.fire_inert_expression(param_name, provider_data[inert_name], provider)
-        return provider_data[param_name]
+
+    def _resolved(self, value, path=None, holding_object=None):
+        """Return value with every expression in it fired on this object, the value an expression returns being taken as it is.
+            path and holding_object say where value is stored (so that results can be cached); without them nothing is cached.
+            A list or dictionary without expressions is returned as it is, by reference.
+        """
+        if is_expression(value):
+            return self.fire_inert_expression(path, value, holding_object)
+        if type(value) in (list, dict):
+            keys        = range(len(value)) if type(value)==list else list(value)
+            resolved    = { key: self._resolved(value[key], None if path is None else f"{path}.{key}", holding_object) for key in keys }
+            if any( resolved[key] is not value[key] for key in keys ):
+                return [ resolved[key] for key in keys ] if type(value)==list else resolved
+        return value
 
 
     def provider_of(self, param_name):
-        """Return the first object in the hierarchy (as __getitem__() searches it) that has the parameter, plainly or as an
-            inert expression, or None if none has it. Nothing is fired.
+        """Return the first object in the hierarchy (as __getitem__() searches it) whose own data has the parameter, or None.
         """
-        param_name  = str(param_name)
-        inert_name  = None if param_name.startswith('@') else '@' + param_name
+        param_name = str(param_name)
         for source_object in ( self.override_chain_generator() if param_name.startswith('_') else self.hierarchy_generator() ):
-            source_data = source_object.own_data()
-            if param_name in source_data or inert_name in source_data:
+            if param_name in source_object.own_data():
                 return source_object
         return None
 
 
-    def fire_inert_expression(self, param_name, inert_expression, holding_object):
-        """Compute a parameter from its inert expression. Only an ActionSource can fire expressions, so here this is an error.
+    def fire_inert_expression(self, path, expression, holding_object):
+        """Compute the value of an expression. Only an ActionSource can fire expressions, so here this is an error.
         """
-        raise TypeError(f"[{self.get_name()}] cannot compute '{param_name}' from an inert expression: only an ActionSource can fire them")
+        raise TypeError(f"[{self.get_name()}] cannot compute '{path}' from an expression: only an ActionSource can fire them")
 
 
     def substitute(self, input_structure, times=1):
@@ -459,49 +488,69 @@ class ParamSource:
 
 
     def dig(self, key_path, safe=False, safe_value=None, vivify=False, next_key=None):
-        """Traverse a path of keys into a parameter's internal structure and return what is found there, by reference.
+        """Traverse a path of keys into a parameter's internal structure and return what is found there.
             The path is a dot-separated string or a list of keys; its first key names the parameter, which may be inherited.
-            Numeric keys index into lists.
+            Numeric keys index into lists. An expression on the path is fired when the path goes through it, and so is any
+            expression in the value reached (see _resolved()); a key '@' instead reaches the expression itself, as stored, and
+            the rest of the path stays within stored data (see split_key_path() for naming its parts).
             If the path cannot be traversed, raises the underlying error, or returns safe_value when safe is set.
-            With vivify set, the path is created as it is traversed: a missing level or a None placeholder becomes an empty list
-            if the key that follows it is a position, and an empty dictionary otherwise (next_key is the key that will follow the path,
-            if the caller knows it); lists that are too short are padded with None. In an inert expression (a path starting with '@'),
-            the parameter slots have known types: pos_params becomes a list and named_params a dictionary. An inherited parameter
-            is first copied into own data (see own_value()). On an override, a vivifying dig() is done in real_entry() instead.
+            With vivify set, nothing is fired and the path is created as it is traversed (going through an expression without '@'
+            is an error, as its value cannot be edited): a missing level or a None placeholder becomes an expression with empty slots
+            if the key that follows it is '@', an empty list if it is a position, and an empty dictionary otherwise (next_key is
+            the key that will follow the path, if the caller knows it); lists that are too short are padded with None, an expression's
+            parameter slots getting their known types. An inherited parameter is first copied into own data (see own_value()).
+            On an override, a vivifying dig() is done in real_entry() instead.
 
             Usage examples:
                 axs dig greek.2 --greek,=alpha,beta,gamma                                # => gamma
                 axs dig greek.5 --greek,=alpha,beta --safe                               # => None
-                axs byname pyramid , dig @volume.action_name                             # => pyramid_volume
-                axs byname pyramid , dig @base_area.named_params --@base_area.named_params.a=5     # => {'a': 5}
+                axs byname pyramid , dig volume.@.action_name                            # => pyramid_volume
+                axs byname pyramid , dig base_area.@.named_params --base_area.@.named_params.a=5   # => {'a': 5}
         """
         if vivify and self.is_override():
             return self.real_entry().dig(key_path, safe=safe, safe_value=safe_value, vivify=True, next_key=next_key)
-        key_path    = split_key_path(key_path)
-        following   = key_path[1:] + [ next_key ]       # the key that will address into each level
-        is_inert    = str(key_path[0]).startswith('@')
         try:
-            if vivify:
-                if self.own_value( key_path[0] ) is None:     # a vivifying walk is an edit, so it must only ever reach own data
-                    self.__setitem__( key_path[0], new_container(following[0]) )
-            struct_ptr = self.__getitem__( key_path[0] )
-            for depth, key_syllable in enumerate(key_path[1:], start=1):
-                index = index_into(struct_ptr, key_syllable, vivify)
-                if vivify:
-                    if is_inert and depth==1:
-                        fill_expression_slots(struct_ptr)
-                    if (type(struct_ptr)==dict and index not in struct_ptr) or struct_ptr[index] is None:
-                        struct_ptr[index] = new_container(following[depth])
-                struct_ptr = struct_ptr[index]
-            return struct_ptr
+            return self._walk_path(key_path, 'editing' if vivify else 'reading', vivify, next_key)
         except (KeyError, IndexError, ValueError, TypeError):
             if safe:
                 return safe_value
             raise
 
 
+    def _walk_path(self, key_path, mode, vivify=False, next_key=None):
+        """The traversal behind dig(). In 'reading' mode, expressions on the path and in the value reached are fired;
+            in 'editing' mode (used by plant() and pluck()) everything stays as stored, and going through an expression needs '@'.
+        """
+        key_path    = split_key_path(key_path)
+        following   = key_path[1:] + [ next_key ]       # the key that will address into each level
+        path        = str(key_path[0])
+        if vivify and self.own_value(path) is None:     # a vivifying walk is an edit, so it must only ever reach own data
+            self.__setitem__( path, new_container(following[0]) )
+        holding_object  = self.provider_of(path)
+        struct_ptr      = self._stored_value(path)
+        for depth, key_syllable in enumerate(key_path[1:], start=1):
+            if key_syllable==EXPRESSION_MARKER:
+                if not is_expression(struct_ptr):
+                    raise ValueError(f"[{self.get_name()}] '{path}' is not an expression")
+                mode, path = 'inspecting', f"{path}.@"
+                continue
+            if is_expression(struct_ptr) and mode!='inspecting':
+                if mode=='editing':
+                    raise ValueError(f"[{self.get_name()}] '{path}' is an expression: edit it through '{path}.@'")
+                if mode=='reading':
+                    struct_ptr, mode = self.fire_inert_expression(path, struct_ptr, holding_object), 'computed'
+            index = index_into(struct_ptr, key_syllable, vivify)
+            if vivify:
+                if is_expression(struct_ptr):
+                    fill_expression_slots(struct_ptr)
+                if (type(struct_ptr)==dict and index not in struct_ptr) or struct_ptr[index] is None:
+                    struct_ptr[index] = new_container(following[depth])
+            struct_ptr, path = struct_ptr[index], f"{path}.{key_syllable}"
+        return self._resolved(struct_ptr, path, holding_object) if mode=='reading' else struct_ptr
+
+
     @on_real_entry
-    def plant(self, *keypath_value_pairs):
+    def plant(self, *keypath_value_pairs: Inert):
         """Assign values at the ends of key paths in this object's own data, creating missing structure on the way (see dig() with vivify).
             Takes alternating key paths and values. A path whose last key ends in '+' augments the existing value
             instead of replacing it (see augment_value()); a missing or None value is simply assigned.
@@ -526,7 +575,7 @@ class ParamSource:
                 self.own_value( key_path[0] )       # for longer paths dig(vivify=True) does this
             struct_parent_ptr = self.dig(key_path[:-1], vivify=True, next_key=key_path[-1]) if len(key_path)>1 else self.own_data()
             index = index_into(struct_parent_ptr, key_path[-1], vivify=True)
-            if len(key_path)==2 and str(key_path[0]).startswith('@') and type(struct_parent_ptr)==list:
+            if is_expression(struct_parent_ptr):
                 fill_expression_slots(struct_parent_ptr)
             if augment_mode:
                 value = augment_value( struct_parent_ptr.get(index) if type(struct_parent_ptr)==dict else struct_parent_ptr[index], value )
@@ -553,7 +602,7 @@ class ParamSource:
             if len(key_path)>1:
                 self.dig(key_path)                      # raises if the path does not exist, before anything is copied
                 self.own_value( key_path[0] )
-            struct_parent_ptr = self.dig(key_path[:-1]) if len(key_path)>1 else self.own_data()
+            struct_parent_ptr = self._walk_path(key_path[:-1], 'editing') if len(key_path)>1 else self.own_data()
             del struct_parent_ptr[ index_into(struct_parent_ptr, key_path[-1]) ]
 
         self.bump_data_version()
@@ -706,12 +755,16 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
 
         def test_vivify_list_for_positions(self):
             self.ps.plant('fresh.0.x', 1, 'other.k.1', 'v'); self.assertEqual( (self.ps['fresh'], self.ps['other']), ([{'x': 1}], {'k': [None, 'v']}) )
-        def test_vivify_inert_slots(self):
-            self.ps.plant('@e', ['act'], '@e.named_params.a', 5); self.ps.plant('@f', ['act'], '@f.pos_params.0', 4); self.assertEqual( (self.ps['@e'], self.ps['@f']), (['act', [], {'a': 5}], ['act', [4]]) )
-        def test_vivify_inert_slot_directly(self):
-            self.ps.plant('@g', ['act'], '@g.named_params', {'b': 1}); self.assertEqual( self.ps['@g'], ['act', [], {'b': 1}] )
-        def test_dig_inside_inert_without_firing(self):
-            self.ps['@broken'] = ['no_such_action', [1], {'k': 2}]; self.assertEqual( [self.ps.dig('@broken.' + part) for part in ('action_name', 'pos_params.0', 'named_params.k')], ['no_such_action', 1, 2] )
+        def test_vivify_expression_slots(self):
+            self.ps.plant('e', ['@', 'act'], 'e.@.named_params.a', 5); self.ps.plant('f', ['@', 'act'], 'f.@.pos_params.0', 4); self.assertEqual( (self.ps.dig('e.@'), self.ps.dig('f.@')), (['@', 'act', [], {'a': 5}], ['@', 'act', [4]]) )
+        def test_vivify_expression_slot_directly(self):
+            self.ps.plant('g', ['@', 'act'], 'g.@.named_params', {'b': 1}); self.assertEqual( self.ps.dig('g.@'), ['@', 'act', [], {'b': 1}] )
+        def test_vivify_expression_from_nothing(self): self.ps.plant('h.@.action_name', 'act'); self.assertEqual( self.ps.dig('h.@'), ['@', 'act', [], {}] )
+        def test_dig_inside_expression_without_firing(self):
+            self.ps['broken'] = ['@', 'no_such_action', [1], {'k': 2}]; self.assertEqual( [self.ps.dig('broken.@.' + part) for part in ('action_name', 'pos_params.0', 'named_params.k')], ['no_such_action', 1, 2] )
+        def test_expression_needs_action_source(self): self.assertRaises( TypeError, self.ps.__setitem__('y', ['@', 'noop', 1]) or self.ps.__getitem__, 'y' )
+        def test_editing_through_expression_needs_marker(self): self.ps['e'] = ['@', 'act', [1]]; self.assertRaises( ValueError, self.ps.plant, 'e.2.0', 9 )
+        def test_marker_parts_in_paths(self):       self.assertEqual( [split_key_path('e.@.' + part + '.k') for part in ('action_name', 'pos_params', 'named_params')], [['e', '@', '1', 'k'], ['e', '@', '2', 'k'], ['e', '@', '3', 'k']] )
 
         def test_data_version_bumps(self):
             versions = [self.child.data_version]; self.child['k'] = 1; versions.append(self.child.data_version); self.child.plant('k', 2); versions.append(self.child.data_version); self.child.pluck('k'); versions.append(self.child.data_version); self.assertEqual( len(set(versions)), 4 )

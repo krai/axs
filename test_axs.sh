@@ -101,7 +101,7 @@ assert 'axs os.path.join alpha beta 2>&1 | grep "^ValueError:"' "ValueError: Can
 assert_end help
 
 assert 'axs byname factorial , get factorial --n=6' 720                         # a recursion that changes n each round runs
-assert 'axs byname factorial , get bottomless 2>&1 | grep "^ValueError:"' "ValueError: [factorial] '@bottomless' needs its own value to be computed (a cycle)"
+assert 'axs byname factorial , get bottomless 2>&1 | grep "^ValueError:"' "ValueError: [factorial] 'bottomless' needs its own value to be computed (a cycle)"
 assert_end recursion
 
 assert_raises 'axs no_such_action' 1

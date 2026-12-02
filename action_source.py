@@ -13,7 +13,13 @@ import sys
 import textwrap
 from copy import deepcopy
 
-from param_source import ParamSource, split_key_path, FIRING_STACK, versioned, dependencies_still_hold
+from param_source import ParamSource, Inert, is_expression, split_key_path, FIRING_STACK, versioned, dependencies_still_hold
+
+
+def is_inert(param):
+    """Return whether a parameter is annotated Inert, so that it receives values as stored, with no expression fired.
+    """
+    return param.annotation is Inert or getattr(param.annotation, '__name__', param.annotation)=='Inert'
 
 
 def prep(action_object, pos_params, named_params, param_source):
@@ -23,29 +29,37 @@ def prep(action_object, pos_params, named_params, param_source):
         Positional parameters beyond the function's named ones go into its *args, if it has any.
         Its **kwargs, if it has them, receive those entries of named_params that match none of its named parameters
         (never values from param_source); without **kwargs such entries do not reach the function.
-        A callable without an inspectable signature (such as Python's max) receives only pos_params and named_params, as they are.
+        Every value handed over has its expressions fired in param_source's context, except for parameters annotated Inert,
+        which receive values as stored (see ParamSource).
+        A callable without an inspectable signature (such as Python's max) receives only pos_params and named_params, as given.
         Raises TypeError if there are too many positional parameters or if a required parameter has no value.
         Returns a tuple (action_object, args, kwargs) that can be passed to feed().
     """
+    named_value = lambda key: param_source._resolved(named_params[key], key, param_source)     # named_params are param_source's own layer
     try:
         signature   = inspect.signature(action_object)
     except ValueError:
-        return action_object, list(pos_params), dict(named_params)
+        return action_object, [ param_source._resolved(value) for value in pos_params ], { key: named_value(key) for key in named_params }
     bound       = signature.bind_partial(*pos_params)
     missing     = []
 
     for param_name, param in signature.parameters.items():
-        if param_name in bound.arguments or param.kind is param.VAR_POSITIONAL:
+        if param_name in bound.arguments:
+            if not is_inert(param):
+                value = bound.arguments[param_name]
+                bound.arguments[param_name] = tuple( param_source._resolved(v) for v in value ) if param.kind is param.VAR_POSITIONAL else param_source._resolved(value)
+            continue
+        if param.kind is param.VAR_POSITIONAL:
             continue
         if param.kind is param.VAR_KEYWORD:
-            bound.arguments[param_name] = { k: v for k, v in named_params.items()
+            bound.arguments[param_name] = { k: (named_params[k] if is_inert(param) else named_value(k)) for k in named_params
                                             if k not in signature.parameters or signature.parameters[k].kind is param.POSITIONAL_ONLY }
             continue
         if param_name in named_params:
-            bound.arguments[param_name] = named_params[param_name]
+            bound.arguments[param_name] = named_params[param_name] if is_inert(param) else named_value(param_name)
         else:
             try:
-                bound.arguments[param_name] = param_source[param_name]
+                bound.arguments[param_name] = param_source._stored_value(param_name) if is_inert(param) else param_source[param_name]
             except KeyError:
                 if param.default is param.empty:
                     missing.append(param_name)
@@ -149,12 +163,13 @@ class ActionSource(ParamSource):
         return super().__getitem__(param_name)
 
 
-    def fire_inert_expression(self, param_name, inert_expression, holding_object):
-        """Compute a parameter from its inert expression [action_name], [action_name, pos_params] or [action_name, pos_params, named_params]
-            (pos_params that is not a list is a single positional parameter), by calling the named action on this object, the asking one,
+    def fire_inert_expression(self, path, expression, holding_object):
+        """Compute the value of an expression [ '@', action_name, pos_params, named_params ] (the last two optional;
+            pos_params that is not a list is a single positional parameter), by calling the named action on this object, the asking one,
             whichever object holds the expression. So the expression's positional parameters bind the action's arguments directly,
             its named parameters form the top layer of the call, and everything else comes from where the lookup started.
-            The value is cached together with every lookup made while computing it (see ParamSource), and reused while all those
+            A list that starts with '@' but is not such an expression raises ValueError, as it is more likely a typo than data.
+            The value is cached under its path together with every lookup made while computing it (see ParamSource), and reused while all those
             lookups would still find the same providers unchanged. It is cached in this object, or, if this object is an override
             with no data of its own, in the first object beneath it that has some (see cache_owner()): an empty override cannot change
             what any lookup finds, so computations through any number of them can share one result.
@@ -163,29 +178,34 @@ class ActionSource(ParamSource):
             Either way every lookup would find what it found before, so the computation could only repeat itself; a recursion
             whose layers change from round to round (say, with n decreasing) is fine.
         """
-        if type(inert_expression)!=list or not 1 <= len(inert_expression) <= 3 or type(inert_expression[0])!=str:
-            raise ValueError(f"[{holding_object.get_name()}] '@{param_name}' should be [action_name], [action_name, pos_params] or [action_name, pos_params, named_params], got {inert_expression!r}")
+        if not ( is_expression(expression) and 2 <= len(expression) <= 4 and type(expression[1])==str
+                 and (len(expression) < 4 or expression[3] is None or type(expression[3])==dict) ):
+            raise ValueError(f"[{self.get_name()}] '{path}' should be ['@', action_name, pos_params, named_params] (the last two optional), got {expression!r}")
+        action_name     = expression[1]
+        pos_params      = expression[2] if len(expression) > 2 and expression[2] is not None else []
+        pos_params      = pos_params if type(pos_params)==list else [ pos_params ]
+        named_params    = expression[3] if len(expression) > 3 and expression[3] is not None else {}
+        if path is None:            # not stored anywhere that could be asked again (say, a value given directly as an argument)
+            return self.call(action_name, pos_params, named_params)
 
         cache_owner = self.cache_owner()
-        cached      = cache_owner.computed_values.get(param_name)
+        cached      = cache_owner.computed_values.get(path)
         if cached and dependencies_still_hold(cached[1]):
             value, dependencies = cached
         else:
-            firing_key = ( id(holding_object), param_name )
+            firing_key = ( id(holding_object), path )
             earlier_rounds = [ frame for frame in FIRING_STACK if frame[0]==firing_key ]
             if any( frame[1] is cache_owner for frame in earlier_rounds ) or (
                len(earlier_rounds) >= 2 and rounds_repeat(self, earlier_rounds[-1][3], earlier_rounds[-2][3]) ):
-                raise ValueError(f"[{holding_object.get_name()}] '@{param_name}' needs its own value to be computed (a cycle)")
+                raise ValueError(f"[{holding_object.get_name()}] '{path}' needs its own value to be computed (a cycle)")
 
-            action_name     = inert_expression[0]
-            pos_params      = inert_expression[1] if len(inert_expression) > 1 and inert_expression[1] is not None else []
-            named_params    = inert_expression[2] if len(inert_expression) > 2 and inert_expression[2] is not None else {}
-            FIRING_STACK.append( [ firing_key, cache_owner, [ (self, param_name, versioned(holding_object)) ], self ] )
+            top_name = split_key_path(path)[0]          # whoever provides it provides everything stored beneath it
+            FIRING_STACK.append( [ firing_key, cache_owner, [ (self, top_name, versioned(holding_object)) ], self ] )
             try:
-                value = self.call(action_name, pos_params if type(pos_params)==list else [ pos_params ], named_params)
+                value = self.call(action_name, pos_params, named_params)
             finally:
                 dependencies = FIRING_STACK.pop()[2]
-            cache_owner.computed_values[param_name] = ( value, dependencies )
+            cache_owner.computed_values[path] = ( value, dependencies )
 
         if FIRING_STACK:
             FIRING_STACK[-1][2].extend(dependencies)     # whatever needed this value depends on what it depends on
@@ -249,15 +269,14 @@ class ActionSource(ParamSource):
             return False
 
 
-    def call(self, action_name, pos_params=None, named_params=None):
+    def call(self, action_name, pos_params: Inert = None, named_params: Inert = None):
         """Create an override (of the same class) holding named_params on top of this object, find the named action on it,
             fill its parameters from it (see prep()), and run it. Methods found as actions are therefore bound to the override.
             A named parameter whose key contains a dot or ends in '+' edits the value the call sees instead of replacing it:
             the whole inherited value is first copied into the override (unless the call gives that parameter itself),
             then the edit is planted into the copy (see ParamSource.plant()), in the order given, after the plain parameters.
             Such edits never match a function's parameters or reach its **kwargs: their effect reaches functions through the override.
-            Neither do inert expressions given as '@name': they become part of the call's layer, so they fire when anything
-            during the call (including other expressions fired during it) asks for 'name'.
+            A named parameter given as an expression fires when anything during the call asks for it (see ParamSource).
             Returns whatever the action returns. The call itself changes neither this object nor its parents.
 
             Usage examples:
@@ -268,7 +287,7 @@ class ActionSource(ParamSource):
         """
         pos_params      = pos_params or []
         named_params    = named_params or {}
-        plain_params    = { key: value for key, value in named_params.items() if not is_edit_key(key) }     # including '@name' expressions
+        plain_params    = { key: value for key, value in named_params.items() if not is_edit_key(key) }
         override_data   = dict(plain_params)
 
         edits = [ (key, value) for key, value in named_params.items() if is_edit_key(key) ]
@@ -276,14 +295,13 @@ class ActionSource(ParamSource):
             edited_layer = ParamSource(own_data=override_data)      # plants straight into override_data
             for key_path, value in edits:
                 top_name = split_key_path(key_path)[0].rstrip('+')
-                if top_name not in override_data and self.get(top_name) is not None:
-                    override_data[top_name] = deepcopy( self.get(top_name) )     # copy-on-write: never edit what lies beneath
+                if top_name not in override_data and self.provider_of(top_name) is not None and self._stored_value(top_name) is not None:
+                    override_data[top_name] = deepcopy( self._stored_value(top_name) )     # copy-on-write of the stored form: never edit what lies beneath
                 edited_layer.plant(key_path, value)
 
         call_override   = type(self)(own_data=override_data, parent_objects=[self], is_override=True)
         action_object   = call_override.find_action(action_name)
-        argument_params = { key: value for key, value in plain_params.items() if not key.startswith('@') }
-        return feed( *prep(action_object, pos_params, argument_params, call_override) )
+        return feed( *prep(action_object, pos_params, plain_params, call_override) )
 
 
     def help(self, action_name: str = None) -> str:
@@ -390,8 +408,8 @@ class ActionSource(ParamSource):
             If there is neither, the answer was not foreseen, so LookupError is raised rather than a value made up.
             Only what is given with this very call is consulted, never values found further down, so that a case
             fired by another case, or run on an Entry that happens to have such parameters, cannot pick up their outcomes or default.
-            An outcome given as an inert expression ("@False": [...]) is computed only if it is chosen; so is "@default_value".
-            Several answers can share one outcome by referring to it: "@True": ["get", "1"].
+            An outcome given as an expression ("False": ["@", ...]) is computed only if it is chosen; so is a default_value.
+            Several answers can share one outcome by referring to it: "True": ["@", "get", "1"].
 
             Consulted only when needed (named parameters, not in the signature):
                 <the question's printed form>   the outcome for that answer, plainly or as an inert expression
@@ -406,14 +424,14 @@ class ActionSource(ParamSource):
         """
         this_call_data = self.own_data()
         for name in ( printed_form(question), 'default_value' ):
-            if name in this_call_data or '@'+name in this_call_data:
-                return self[name]       # an inert expression fires only now
+            if name in this_call_data:
+                return self[name]       # an expression fires only now
 
-        outcome_names = sorted( name.lstrip('@') for name in this_call_data if name.lstrip('@')!='question' )
+        outcome_names = sorted( name for name in this_call_data if name!='question' )
         raise LookupError(f"[{self.get_name()}] case() has no outcome for '{printed_form(question)}' (outcomes given: {outcome_names}) and no default_value")
 
 
-    def execute(self, pipeline):
+    def execute(self, pipeline: Inert):
         """Run a pipeline of calls starting from this object (the originator), and return the result of the last call.
             Each step is a list [action_name], [action_name, pos_params] or [action_name, pos_params, named_params];
             pos_params that is not a list is a single positional parameter. Each step is called on the result of the previous one:
@@ -473,8 +491,8 @@ class ActionSource(ParamSource):
             previous_object = current_object
             if isinstance(current_object, ActionSource):
                 result = current_object.call(action_name, pos_params, named_params)
-            else:
-                result = getattr(current_object, action_name)(*pos_params, **named_params)
+            else:       # a plain object's method: expressions in its parameters are computed in the pipeline's own context
+                result = getattr(current_object, action_name)( *self._resolved(pos_params), **self._resolved(named_params) )
             current_object = result
 
         return result
@@ -556,7 +574,7 @@ def describe_parameter(param, context_object):
     elif param.kind is param.KEYWORD_ONLY:
         parts.append('keyword-only')
     if param.annotation is not param.empty:
-        parts.append( 'type ' + inspect.formatannotation(param.annotation) )
+        parts.append( 'type ' + (param.annotation.__qualname__ if isinstance(param.annotation, type) else inspect.formatannotation(param.annotation)) )
     if param.default is not param.empty:
         parts.append( 'default ' + repr(param.default) )
 
@@ -566,10 +584,10 @@ def describe_parameter(param, context_object):
         parts.append('special: receives the real entry')
     elif param.kind not in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
         layers = context_object.override_chain_generator() if param.name.startswith('_') else context_object.hierarchy_generator()
-        provider = next( (layer for layer in layers if param.name in layer.own_data() or '@'+param.name in layer.own_data()), None )
-        if provider is not None and '@'+param.name in provider.own_data():
+        provider = next( (layer for layer in layers if param.name in layer.own_data()), None )
+        if provider is not None and is_expression(provider.own_data()[param.name]):
             source = 'this call' if provider.is_override() else str(provider.get_name())
-            parts.append( f"now: computed by @{param.name} = {textwrap.shorten(repr(provider.own_data()['@'+param.name]), 50)} (from {source})" )
+            parts.append( f"now: computed by {textwrap.shorten(repr(provider.own_data()[param.name]), 50)} (from {source})" )
         elif provider is not None:
             value = repr( provider.own_data()[param.name] )
             source = 'this call' if provider.is_override() else str(provider.get_name())
@@ -589,6 +607,8 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def setUp(self):
             """A parent with functions and data, a child with data only, and a parent that is a plain ParamSource.
             """
+            def echo_inert(value: Inert):
+                return value
             def typed(count: int, label: str = 'item') -> list:
                 """Make a list
                     of labels. Each label is the same.
@@ -597,6 +617,8 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
                 """
                 return [label] * count
             self.funcs = SimpleNamespace(
+                echo_inert  = echo_inert,
+                make_marker = lambda: {'inner': ['@', 'never', 'fired', 'here', 'at all']},     # a computed value containing a marker-shaped list
                 typed       = typed,
                 add3        = lambda a, b, c=0: a + b + c,
                 collect     = lambda first, *rest, label='L': (first, rest, label),
@@ -627,10 +649,10 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             self.mixed  = ActionSource('mixed', {}, [ParamSource('plain', { 'a': 1, 'b': 2 })], own_functions=self.funcs)
             self.palette = ActionSource('palette', { 'colour': {'red': 1, 'green': 2}, 'greek': ['alpha'] }, [self.base])
             self.kid    = ActionSource('kid', {}, [self.palette])
-            self.calc   = ActionSource('calc', { 'x': 2, '@doubled': ['double', [], {}], '@of_three': ['double', [3]], '@of_four': ['double', [], {'x': 4}] }, [self.base])
+            self.calc   = ActionSource('calc', { 'x': 2, 'doubled': ['@', 'double', [], {}], 'of_three': ['@', 'double', [3]], 'of_four': ['@', 'double', [], {'x': 4}] }, [self.base])
             self.calc_kid = ActionSource('calc_kid', { 'x': 5 }, [self.calc])
             self.firings  = []
-            self.counter  = ActionSource('counter', { 'x': 2, '@c': ['counted_double'], '@first': ['get', ['c']], '@second': ['get', ['c']], '@pair_of_c': ['pair'] }, [self.base])
+            self.counter  = ActionSource('counter', { 'x': 2, 'c': ['@', 'counted_double'], 'first': ['@', 'get', ['c']], 'second': ['@', 'get', ['c']], 'pair_of_c': ['@', 'pair'] }, [self.base])
             self.counter_kid = ActionSource('counter_kid', {}, [self.counter])
             self.start  = ActionSource('start', { 'peer': self.peer, 'words': 'alpha-beta-gamma' }, [self.child])    # where the pipeline tests start
 
@@ -739,21 +761,19 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_inert_context_reaches_it(self):    self.assertEqual( self.calc.call('get', ['doubled'], {'x': 100}), 200 )
         def test_inert_positionals_bind(self):      self.assertEqual( self.calc.call('get', ['of_three'], {'x': 100}), 6 )
         def test_inert_named_bind(self):            self.assertEqual( self.calc.call('get', ['of_four'], {'x': 100}), 8 )
-        def test_inert_raw_expression(self):        self.assertEqual( self.calc['@of_three'], ['double', [3]] )
-        def test_inert_both_forms_rejected(self):   self.assertRaises( ValueError, ActionSource(own_data={'x': 1, '@x': ['noop', 1]}).__getitem__, 'x' )
-        def test_inert_malformed_rejected(self):    self.assertRaises( ValueError, ActionSource(own_data={'@x': 'noop'}).__getitem__, 'x' )
-        def test_inert_cycle_detected(self):        self.assertRaises( ValueError, ActionSource(own_data={'@loop': ['get', ['loop']]}).__getitem__, 'loop' )
-        def test_inert_needs_action_source(self):   self.assertRaises( TypeError, ParamSource(own_data={'@y': ['noop', 1]}).__getitem__, 'y' )
-        def test_inert_set_by_call(self):           self.assertEqual( self.calc.call('get', ['tripled'], {'@tripled': ['double', [], {'x': 1.5}]}), 3.0 )
+        def test_inert_raw_expression(self):        self.assertEqual( self.calc.dig('of_three.@'), ['@', 'double', [3]] )
+        def test_malformed_expressions_rejected(self): self.assertEqual( [self.assertRaises(ValueError, ActionSource(own_data={'x': bad}).__getitem__, 'x') for bad in (['@'], ['@', 5], ['@', 'noop', [], {}, 'extra'], ['@', 'noop', [], 'not a dict'])], [None]*4 )
+        def test_inert_cycle_detected(self):        self.assertRaises( ValueError, ActionSource(own_data={'loop': ['@', 'get', ['loop']]}).__getitem__, 'loop' )
+        def test_inert_needs_action_source(self):   self.assertRaises( TypeError, ParamSource(own_data={'y': ['@', 'noop', 1]}).__getitem__, 'y' )
+        def test_inert_set_by_call(self):           self.assertEqual( self.calc.call('get', ['tripled'], {'tripled': ['@', 'double', [], {'x': 1.5}]}), 3.0 )
         def test_inert_edited_by_call(self):
-            self.assertEqual( (self.calc.call('get', ['doubled'], {'@doubled.named_params.x': 7}), self.calc['@doubled']), (14, ['double', [], {}]) )
-        def test_inert_part_aliases(self):          self.assertEqual( [split_key_path('@e.' + part + '.k') for part in ('action_name', 'pos_params', 'named_params')], [['@e', '0', 'k'], ['@e', '1', 'k'], ['@e', '2', 'k']] )
+            self.assertEqual( (self.calc.call('get', ['doubled'], {'doubled.@.named_params.x': 7}), self.calc.dig('doubled.@')), (14, ['@', 'double', [], {}]) )
         def test_inert_edit_one_element_expression(self):
-            self.assertEqual( ActionSource('short', {'@e': ['double']}, [self.base]).call('get', ['e'], {'@e.named_params.x': 5}), 10 )
-        def test_inert_none_slots_are_empty(self):  self.assertEqual( ActionSource('short', {'@e': ['double', None, {'x': 3}]}, [self.base])['e'], 6 )
+            self.assertEqual( ActionSource('short', {'e': ['@', 'double']}, [self.base]).call('get', ['e'], {'e.@.named_params.x': 5}), 10 )
+        def test_inert_none_slots_are_empty(self):  self.assertEqual( ActionSource('short', {'e': ['@', 'double', None, {'x': 3}]}, [self.base])['e'], 6 )
         def test_inert_inspect_edited_unfired(self):
-            self.assertEqual( ActionSource('short', {'@e': ['no_such_action']}).call('dig', ['@e.named_params'], {'@e.named_params.x': 5}), {'x': 5} )
-        def test_help_shows_computed_parameter(self): self.assertIn( "now: computed by @x = ['double', [], {}] (from this call)", self.calc.call('help', ['double'], {'@x': ['double', [], {}]}) )
+            self.assertEqual( ActionSource('short', {'e': ['@', 'no_such_action']}).call('dig', ['e.@.named_params'], {'e.@.named_params.x': 5}), {'x': 5} )
+        def test_help_shows_computed_parameter(self): self.assertIn( "now: computed by ['@', 'double', [], {}] (from this call)", self.calc.call('help', ['double'], {'x': ['@', 'double', [], {}]}) )
 
         def test_cache_computes_once(self):         self.assertEqual( ([self.counter['c'], self.counter['c']], self.firings), ([4, 4], [2]) )
         def test_cache_invalidated_by_own_edit(self):
@@ -765,49 +785,65 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_cache_invalidated_by_missing_appearing(self):
             self.counter_kid['c']; self.counter_kid['extra'] = 1; self.assertEqual( (self.counter_kid['c'], self.firings), (5, [2, 2]) )   # extra appears outside the holder of @c
         def test_cache_invalidated_by_new_expression_above(self):
-            self.counter_kid['c']; self.counter_kid['@c'] = ['double', [], {'x': 50}]; self.assertEqual( (self.counter_kid['c'], self.firings), (100, [2]) )
+            self.counter_kid['c']; self.counter_kid['c'] = ['@', 'double', [], {'x': 50}]; self.assertEqual( (self.counter_kid['c'], self.firings), (100, [2]) )
         def test_cache_invalidated_by_expression_edit(self):
-            self.counter['c']; self.counter.plant('@c.named_params.x', 9); self.assertEqual( (self.counter['c'], self.firings), (18, [2, 9]) )
+            self.counter['c']; self.counter.plant('c.@.named_params.x', 9); self.assertEqual( (self.counter['c'], self.firings), (18, [2, 9]) )
         def test_cache_per_asking_object(self):     self.assertEqual( (self.counter['c'], self.counter_kid['c'], self.counter['c'], self.firings), (4, 4, 4, [2, 2]) )
         def test_cache_within_one_call(self):       self.assertEqual( (self.counter.call('twice_c', [], {'x': 6}), self.firings), ((12, 12), [6]) )
         def test_cache_separate_calls(self):        self.assertEqual( (self.counter.call('get', ['c'], {'x': 6}), self.counter.call('get', ['c'], {'x': 7}), self.firings), (12, 14, [6, 7]) )
         def test_cache_reuse_passes_dependencies_on(self):    # c is reused while computing e, and c depends on x held by another object
-            x_source = ActionSource('x_source', {'x': 2}, [self.base]); kid = ActionSource('kid', {'@e': ['plus_one_real']}, [ActionSource('c_holder', {'@c': ['counted_double']}, [x_source])]); kid['c']; kid['e']; x_source['x'] = 10; self.assertEqual( (kid['e'], self.firings), (21, [2, 10]) )
-        def test_recursion_with_new_parameters(self): self.assertEqual( ActionSource('fact', {'n': 5, '@factorial': ['fact']}, [self.base])['factorial'], 120 )
+            x_source = ActionSource('x_source', {'x': 2}, [self.base]); kid = ActionSource('kid', {'e': ['@', 'plus_one_real']}, [ActionSource('c_holder', {'c': ['@', 'counted_double']}, [x_source])]); kid['c']; kid['e']; x_source['x'] = 10; self.assertEqual( (kid['e'], self.firings), (21, [2, 10]) )
+        def test_recursion_with_new_parameters(self): self.assertEqual( ActionSource('fact', {'n': 5, 'factorial': ['@', 'fact']}, [self.base])['factorial'], 120 )
 
         def test_cache_shared_through_empty_overrides(self): self.assertEqual( (self.counter.call('get', ['pair_of_c'], {'x': 6}), self.firings), ((12, 12), [6]) )   # two expressions need c
         def test_cache_owner(self):                 self.assertEqual( (ActionSource(None, {}, [ActionSource(None, {'q': 1}, [self.counter], is_override=True)], is_override=True).cache_owner().own_data(), ActionSource(None, {}, [self.counter], is_override=True).cache_owner() is self.counter), ({'q': 1}, True) )
         def test_substitute_computes_once(self):    self.assertEqual( (self.counter.call('substitute', ['#{c}# #{c}# #{c}# #{c}#'], {'x': 6}), self.firings), ('12 12 12 12', [6]) )
 
         def test_py_builtin_and_dotted(self):       self.assertEqual( [self.child.call('py:len', ['abcde']), self.child.call('py:os.path.join', ['a', 'b']), self.child.call('py:str.upper', ['hi'])], [5, 'a/b', 'HI'] )
-        def test_py_fills_from_context(self):       self.assertEqual( self.child.call('py:operator.mul', [], {'@a': ['get', ['b']], 'b': 7}), 49 )   # b is 7 here, a computed from it
+        def test_py_fills_from_context(self):       self.assertEqual( self.child.call('py:operator.mul', [], {'a': ['@', 'get', ['b']], 'b': 7}), 49 )   # b is 7 here, a computed from it
         def test_py_fills_from_hierarchy(self):     self.assertEqual( self.child.call('py:operator.mul', [], {'a': 3}), 60 )                         # b=20 inherited from child
         def test_py_without_signature(self):        self.assertEqual( self.child.call('py:max', [3, 7, 5]), 7 )
         def test_py_unknown(self):                  self.assertEqual( (self.child.can('py:len'), self.child.can('py:no_such_module.nothing'), self.child.can('py:os.sep')), (True, False, False) )
         def test_py_in_pipeline(self):              self.assertEqual( self.start.execute([ ['noop', [['a', 'b', 'c']]], 0, ['py:len'] ]), 3 )
-        def test_py_in_inert_expression(self):      self.assertEqual( ActionSource('calc_py', {'@total': ['py:sum', [[1, 2, 3]]]})['total'], 6 )
+        def test_py_in_inert_expression(self):      self.assertEqual( ActionSource('calc_py', {'total': ['@', 'py:sum', [[1, 2, 3]]]})['total'], 6 )
         def test_help_python_callable(self):        self.assertEqual( [s in self.child.help('py:operator.mul') for s in ('Python callable from module _operator', 'py:operator.mul(a, b, /)', 'now: 20 (from child)')], [True, True, True] )
         def test_prep_without_signature(self):      self.assertEqual( prep(max, [3, 9], {}, self.child), (max, [3, 9], {}) )
-        def test_inert_keys_never_reach_kwargs(self): self.assertEqual( self.child.call('with_kwargs', [], {'a': 7, '@k': ['noop', [1]], 'w': 3}), (7, {'w': 3}) )
-        def test_inert_in_named_params_chain(self): self.assertEqual( ActionSource('chain', {'@r': ['sum3', [], {'@b': ['prod2', [], {'@a': ['get', ['d']], 'b': 5}]}]}, [self.base]).call('get', ['r'], {'a': 1, 'c': 1, 'd': 10}), 52 )
+        def test_expressions_reach_kwargs_computed(self): self.assertEqual( self.child.call('with_kwargs', [], {'a': 7, 'k': ['@', 'noop', [1]], 'w': 3}), (7, {'k': 1, 'w': 3}) )
+        def test_inert_in_named_params_chain(self): self.assertEqual( ActionSource('chain', {'r': ['@', 'sum3', [], {'b': ['@', 'prod2', [], {'a': ['@', 'get', ['d']], 'b': 5}]}]}, [self.base]).call('get', ['r'], {'a': 1, 'c': 1, 'd': 10}), 52 )
 
         def test_case_chooses(self):                self.assertEqual( self.child.call('case', [20], {'10': 'ten', '20': 'twenty'}), 'twenty' )
         def test_case_printed_forms(self):          self.assertEqual( [ self.child.call('case', [q], {'False': 'f', 'None': 'n', '10': 't', 'zip': 'z'}) for q in (False, None, 10, 'zip') ], ['f', 'n', 't', 'z'] )
         def test_case_default(self):                self.assertEqual( (self.child.call('case', [3], {'1': 'one', 'default_value': 'other'}), self.child.call('case', [3], {'1': 'one', 'default_value': None})), ('other', None) )
         def test_case_unforeseen_answer(self):      self.assertRaises( LookupError, self.child.call, 'case', [3], {'1': 'one'} )
-        def test_case_error_not_masked_by_get(self): self.assertRaises( LookupError, ActionSource('wrapper', {'@x': ['case', [3], {'1': 'one'}]}, [self.child]).get, 'x', 'masked' )
+        def test_case_error_not_masked_by_get(self): self.assertRaises( LookupError, ActionSource('wrapper', {'x': ['@', 'case', [3], {'1': 'one'}]}, [self.child]).get, 'x', 'masked' )
         def test_case_only_this_call(self):         self.assertRaises( LookupError, ActionSource('leaky', {'b': 'from entry', 'default_value': 'from entry'}, [self.child]).call, 'case', ['b'] )
-        def test_case_nested_no_leak(self):         self.assertRaises( LookupError, self.child.call, 'case', ['x'], {'default_value': 'outer', '@x': ['case', ['nothing']]} )
+        def test_case_nested_no_leak(self):         self.assertRaises( LookupError, self.child.call, 'case', ['x'], {'default_value': 'outer', 'x': ['@', 'case', ['nothing']]} )
         def test_case_lazy_outcomes(self):
-            self.assertEqual( (self.child.call('case', [2], {'@1': ['branch_run', ['one']], '@2': ['branch_run', ['two']], '@default_value': ['branch_run', ['default']]}), self.firings), ('two', ['two']) )
-        def test_case_lazy_default(self):           self.assertEqual( (self.child.call('case', [9], {'@1': ['branch_run', ['one']], '@default_value': ['branch_run', ['default']]}), self.firings), ('default', ['default']) )
-        def test_case_shared_outcome(self):         self.assertEqual( [ self.child.call('case', [q], {'1': 'yes', '@True': ['get', ['1']]}) for q in (1, True) ], ['yes', 'yes'] )
-        def test_case_question_by_name(self):       self.assertEqual( self.child.call('case', [], {'@question': ['get', ['b']], '20': 'b is twenty'}), 'b is twenty' )
+            self.assertEqual( (self.child.call('case', [2], {'1': ['@', 'branch_run', ['one']], '2': ['@', 'branch_run', ['two']], 'default_value': ['@', 'branch_run', ['default']]}), self.firings), ('two', ['two']) )
+        def test_case_lazy_default(self):           self.assertEqual( (self.child.call('case', [9], {'1': ['@', 'branch_run', ['one']], 'default_value': ['@', 'branch_run', ['default']]}), self.firings), ('default', ['default']) )
+        def test_case_shared_outcome(self):         self.assertEqual( [ self.child.call('case', [q], {'1': 'yes', 'True': ['@', 'get', ['1']]}) for q in (1, True) ], ['yes', 'yes'] )
+        def test_case_question_by_name(self):       self.assertEqual( self.child.call('case', [], {'question': ['@', 'get', ['b']], '20': 'b is twenty'}), 'b is twenty' )
         def test_printed_form(self):                self.assertEqual( [printed_form(v) for v in (True, None, 10, 'zip', [1, 'a'])], ['True', 'None', '10', 'zip', "[1, 'a']"] )
 
-        def test_cycle_by_repeated_rounds(self):    self.assertRaises( ValueError, ActionSource('mixed_bs', {'@r': ['sum3', [], {'@b': ['prod2', [], {'@a': ['get', ['d']]}]}]}, [self.base]).call, 'get', ['r'], {'a': 1, 'c': 1, 'd': 10} )
+        def test_cycle_by_repeated_rounds(self):    self.assertRaises( ValueError, ActionSource('mixed_bs', {'r': ['@', 'sum3', [], {'b': ['@', 'prod2', [], {'a': ['@', 'get', ['d']]}]}]}, [self.base]).call, 'get', ['r'], {'a': 1, 'c': 1, 'd': 10} )
         def test_rounds_repeat(self):
             base = ActionSource('b'); one = ActionSource(None, {'k': 1}, [base], is_override=True); two = ActionSource(None, {'k': 1}, [one], is_override=True); self.assertEqual( (rounds_repeat(two, one, base), rounds_repeat(ActionSource(None, {'k': 2}, [two], is_override=True), two, one), layers_between(base, two)), (True, False, None) )
+
+        def test_reached_structure_is_computed(self): self.assertEqual( ActionSource('s', {'items': [1, ['@', 'get', ['x']], {'k': ['@', 'get', ['x']]}], 'x': 10}, [self.base])['items'], [1, 10, {'k': 10}] )
+        def test_structure_without_expressions_by_reference(self): entry = ActionSource('s', {'items': [1, [2, {'k': 3}]]}); self.assertIs( entry['items'], entry.own_data()['items'] )
+        def test_path_through_expression(self):
+            entry = ActionSource('s', {'items': [1, ['@', 'get', ['x']]], 'x': ['a', 'b', 'c']}, [self.base]); self.assertEqual( (entry.dig('items.1'), entry.dig('items.1.2'), entry.dig('items.1.@')), (['a', 'b', 'c'], 'c', ['@', 'get', ['x']]) )
+        def test_computed_values_taken_as_they_are(self):
+            entry = ActionSource('s', {'m': ['@', 'make_marker']}, [self.base]); self.assertEqual( (entry['m'], entry.dig('m.inner'), entry.dig('m.inner.1')), ({'inner': ['@', 'never', 'fired', 'here', 'at all']}, ['@', 'never', 'fired', 'here', 'at all'], 'never') )
+        def test_nested_expression_cached_by_path(self):
+            counter = ActionSource('c', {'x': 2, 'items': [['@', 'counted_double']]}, [self.base]); self.assertEqual( (counter['items'], counter['items'], counter.dig('items.0'), self.firings), ([4], [4], 4, [2]) )
+        def test_positional_argument_computed(self): self.assertEqual( self.calc.call('double', [['@', 'get', ['x']]], {'x': 7}), 14 )
+        def test_inert_parameter_given(self):      self.assertEqual( self.child.call('echo_inert', [], {'value': ['@', 'get', ['b']]}), ['@', 'get', ['b']] )
+        def test_inert_parameter_from_context(self): self.assertEqual( ActionSource('s', {'value': ['@', 'get', ['b']]}, [self.child]).call('echo_inert'), ['@', 'get', ['b']] )
+        def test_plant_stores_expression(self):    self.child.call('plant', ['k', ['@', 'get', ['b']]]); self.assertEqual( (self.child.dig('k.@'), self.child['k']), (['@', 'get', ['b']], 20) )
+        def test_pipeline_steps_compute_in_their_own_context(self):    # one passed value fans out into two arguments
+            self.assertEqual( ActionSource('fan', {'n': 5}, [self.base]).call('execute', [[ ['get', 'n'], ['__sub__', 1], 'n', ['pair', [], {'first': ['@', 'get', ['n']], 'second': ['@', 'py:operator.mul', [], {'a': ['@', 'get', ['n']], 'b': 2}]}] ]]), (4, 8) )
+        def test_help_shows_inert(self):            self.assertIn( 'pipeline                  : type Inert', self.child.help('execute') )
 
     if __name__ == '__main__':
         unittest.main(verbosity=2)

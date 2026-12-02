@@ -5,6 +5,9 @@ so that every such function searches the collections of collection_search_path, 
 """
 
 
+from param_source import Inert     # the data of a new Entry is stored, not computed
+
+
 def version(__version__) -> str:
     """Return the version of axs, kept in the kernel Entry's own data.
 
@@ -44,7 +47,7 @@ def bypath(path: str, __real_entry__):
     return __real_entry__.storage_backend().call('bykey', [path])
 
 
-def fresh_entry(entry_path: str = None, own_data: dict = None, name: str = None, __real_entry__=None):
+def fresh_entry(entry_path: str = None, own_data: Inert = None, name: str = None, __real_entry__=None):
     """Return a new Entry that is not stored yet: with optional data, no code, and an optional path under which save() will store it.
         Without a name, an Entry with a path is named after it.
 
