@@ -428,11 +428,11 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             self.core_collection = kernel().call('core_collection')
 
         def test_found_by_path_and_named(self):     self.assertEqual( (self.core_collection.get_name(), '_contained_entries' in self.core_collection.own_data()), ('core_collection', True) )
-        def test_walk_order(self):                  self.assertEqual( [e.get_name() for e in self.core_collection.call('walk')], ['core_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial'] )
-        def test_byname_direct(self):               self.assertEqual( (self.core_collection.call('byname', ['foo'])['greeting'], self.core_collection.call('byname', ['foo']).get_containing_collection() is self.core_collection), ('hello from foo', True) )
+        def test_walk_order(self):                  self.assertEqual( [e.get_name() for e in self.core_collection.call('walk')], ['core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial'] )
+        def test_byname_direct(self):               self.assertEqual( (self.core_collection.call('byname', ['foo'])['greeting'], self.core_collection.call('byname', ['foo']).get_containing_collection() is self.core_collection.call('byname', ['examples_collection'])), ('hello from foo', True) )
         def test_byname_nested(self):               self.assertEqual( self.core_collection.call('byname', ['baz']).get_containing_collection().get_name(), 'bar_collection' )
         def test_byname_missing(self):              self.assertIsNone( self.core_collection.call('byname', ['missing']) )
-        def test_byname_gives_cached_entry(self):   self.assertIs( self.core_collection.call('byname', ['baz']), FILESYSTEM_STORAGE_BACKEND.call('bykey', [os.path.join(self.core_collection.storage_key(), 'bar_collection', 'baz')]) )
+        def test_byname_gives_cached_entry(self):   self.assertIs( self.core_collection.call('byname', ['baz']), FILESYSTEM_STORAGE_BACKEND.call('bykey', [os.path.join(self.core_collection.storage_key(), 'examples_collection', 'bar_collection', 'baz')]) )
         def test_nested_collection_needs_no_code(self): self.assertEqual( (self.core_collection.call('byname', ['bar_collection']).own_functions(), self.core_collection.can('walk')), (False, True) )
         def test_plain_entry_is_no_collection(self): self.assertNotIn( '_contained_entries', self.core_collection.call('byname', ['foo']).own_data() )
 
@@ -450,15 +450,15 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_parent_is_core_collection(self): self.assertEqual( ([p.get_name() for p in self.kernel.parent_objects()], self.kernel['_parent_names']), (['core_collection'], ['core_collection']) )
         def test_not_a_collection(self):            self.assertNotIn( '_contained_entries', self.kernel.own_data() )
         def test_core_collection(self):             self.assertIs( self.kernel.call('core_collection'), FILESYSTEM_STORAGE_BACKEND.call('bykey', [os.path.join(KERNEL_PATH, 'core_collection')]) )
-        def test_walk_follows_search_path(self):    self.assertEqual( [e.get_name() for e in self.kernel.call('walk')], ['core_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial'] )
+        def test_walk_follows_search_path(self):    self.assertEqual( [e.get_name() for e in self.kernel.call('walk')], ['core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial'] )
         def test_byname(self):                      self.assertEqual( [self.kernel.call('byname', [n]).get_name() for n in ('core_collection', 'foo', 'baz')], ['core_collection', 'foo', 'baz'] )
         def test_byname_missing(self):              self.assertIsNone( self.kernel.call('byname', ['missing']) )
         def test_search_path_is_a_parameter(self):  self.assertIsNone( self.kernel.call('byname', ['foo'], {'collection_search_path': []}) )
-        def test_bypath_gives_cached_entry(self):   self.assertIs( self.kernel.call('bypath', [os.path.join(KERNEL_PATH, 'core_collection', 'foo')]), self.kernel.call('byname', ['foo']) )
+        def test_bypath_gives_cached_entry(self):   self.assertIs( self.kernel.call('bypath', [os.path.join(KERNEL_PATH, 'core_collection', 'examples_collection', 'foo')]), self.kernel.call('byname', ['foo']) )
         def test_execute_from_kernel(self):         self.assertEqual( self.kernel.execute([ ['byname', 'baz'], ['get', 'foo_only'] ]), 'inherited from foo' )   # axs byname baz , get foo_only
         def test_execute_fresh_entry_pipeline(self):
             temp_dir = tempfile.TemporaryDirectory(); self.addCleanup(temp_dir.cleanup); path = os.path.join(temp_dir.name, 'hello'); self.kernel.execute([ ['fresh_entry', path], ['plant', ['message', 'Hello']], ['save'] ]); self.assertEqual( Entry(storage_key=path).own_data(), {'message': 'Hello'} )
-        def test_identity_through_call(self):       self.assertEqual( (self.kernel.call('byname', ['foo']).call('storage_key', [], {'q': 1}), self.kernel.call('byname', ['foo']).call('get_containing_collection') is self.kernel.call('core_collection')), (os.path.join(self.kernel.storage_key(), 'core_collection', 'foo'), True) )
+        def test_identity_through_call(self):       self.assertEqual( (self.kernel.call('byname', ['foo']).call('storage_key', [], {'q': 1}), self.kernel.call('byname', ['foo']).call('get_containing_collection') is self.kernel.call('byname', ['examples_collection'])), (os.path.join(self.kernel.storage_key(), 'core_collection', 'examples_collection', 'foo'), True) )
         def test_promote_and_save(self):
             temp_dir = tempfile.TemporaryDirectory(); self.addCleanup(temp_dir.cleanup); self.kernel.call('byname', ['foo']).call('promote', [], {'x': 1}).save(os.path.join(temp_dir.name, 'promoted')); self.assertEqual( Entry(storage_key=os.path.join(temp_dir.name, 'promoted')).own_data(), {'x': 1, '_parent_names': ['foo']} )
         def test_pickle_struct(self):               self.assertEqual( pickle_struct([ self.kernel.call('byname', ['baz']), {'k': self.kernel}, (n for n in (1, 2)) ]), [ 'axs byname baz', {'k': 'axs bypath ' + shlex.quote(self.kernel.storage_key())}, [1, 2] ] )

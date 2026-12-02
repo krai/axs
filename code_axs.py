@@ -42,7 +42,7 @@ def bypath(path: str, __real_entry__):
     """Return the one Entry object stored at the path, through the kernel Entry's own storage backend.
 
         Usage examples:
-            axs bypath "$(axs core_collection , storage_key)/foo" , get greeting     # => hello from foo
+            axs bypath "$(axs core_collection , storage_key)/examples_collection/foo" , get greeting     # => hello from foo
     """
     return __real_entry__.storage_backend().call('bykey', [path])
 
