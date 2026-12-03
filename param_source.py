@@ -336,18 +336,40 @@ class ParamSource:
 
 
     def hierarchy_generator(self):
-        """Yield this object followed by its ancestors, in depth-first, left-to-right order.
-            An ancestor reachable through several parents is visited more than once, which is harmless
-            for lookups, as they stop at the first object that has the parameter.
+        """Yield this object followed by its ancestors: first every declared ancestor, in depth-first, left-to-right order
+            (see parent_objects()), then this object's own godparents (see godparent_objects()), each with its declared ancestors.
+            Ancestors' godparents are never visited: a godparent serves the Entry it belongs to (say, the one stored by its backend).
+            So any declared ancestor can redefine what a godparent provides, and godparents are only found once a lookup
+            gets past every declared ancestor. A declared ancestor reachable through several parents is visited more than once,
+            which is harmless for lookups, as they stop at the first object that has the parameter.
         """
         # DESIGN DECISION: depth-first order, as in axs 0.2. It differs from C3 (Python's own method resolution order)
         #   only for diamonds: with D(B, C), B(A) and C(A), depth-first visits A before C, so a parameter defined
         #   in both A and C is taken from A. C3 would give D, B, C, A; it is short to implement, but refuses some
         #   hierarchies and needs a cached order (which brings invalidation problems once parents can change).
         #   This order will also apply to methods once Entries have code. test_depth_first_order_in_diamond pins it.
+        visited = []
+        for ancestor in self._declared_hierarchy_generator():
+            visited.append(ancestor)
+            yield ancestor
+        for godparent in self.godparent_objects():
+            if not any(godparent is known for known in visited):
+                visited.append(godparent)
+                yield from godparent._declared_hierarchy_generator()
+
+
+    def _declared_hierarchy_generator(self):
+        """Yield this object followed by its declared ancestors, depth first (see hierarchy_generator()).
+        """
         yield self
         for parent_object in self.parent_objects():
-            yield from parent_object.hierarchy_generator()
+            yield from parent_object._declared_hierarchy_generator()
+
+
+    def godparent_objects(self):
+        """Return the godparents of this object: here none; an Entry gets them from its storage backend (see Entry.godparent_objects()).
+        """
+        return []
 
 
     @on_real_entry

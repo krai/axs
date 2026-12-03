@@ -60,6 +60,7 @@ class Entry(ActionSource):
             self.name = storage_backend.call('name_from_key', [self.assigned_storage_key])
         self.resolved_parent_names      = None      # the names the current parent objects correspond to
         self.resolving_parent_names     = False
+        self.godparents_cache           = None      # ( (the backend stating godparent_keys, the keys), godparent objects )
         if parent_objects is not None and not is_override:
             self.set_parent_objects(parent_objects)
 
@@ -209,7 +210,7 @@ class Entry(ActionSource):
                         raise LookupError(f"[{self.get_name()}] cannot find the parent named '{parent_name}'")
                     resolved_parents.append(parent_object)
                 for parent_object in resolved_parents:     # walking up the new parents re-enters here if they lead back
-                    for ancestor in parent_object.hierarchy_generator():
+                    for ancestor in parent_object._declared_hierarchy_generator():
                         pass
             finally:
                 self.resolving_parent_names = False
@@ -217,6 +218,36 @@ class Entry(ActionSource):
             self.resolved_parent_names  = None if parent_names is None else list(parent_names)
 
         return self.parent_objects_cache
+
+
+    @on_real_entry
+    def godparent_objects(self):
+        """Return the godparents of this Entry: the Entries its storage backend names in godparent_keys, each relative to the backend
+            that states them (so a variant backend inherits them), or, if that backend is not stored itself, keys of the backend's own
+            storage; found by key and cached. An unsaved Entry has none.
+            They are never written into the Entry's data, and lookups reach them after every declared ancestor (see hierarchy_generator());
+            an ancestor's godparents are not this Entry's. On an override, they are those of the real Entry underneath.
+            Being found by key, they need no lookup by name, so finding them cannot depend on lookups that would need them in turn.
+
+            Usage examples:
+                axs byname foo , godparent_objects , __getitem__ 0 , get_name             # => filesystem_entry
+                axs fresh_entry , godparent_objects                                      # => []
+        """
+        storage_backend = self.storage_backend()
+        if storage_backend is None:
+            return []
+        provider = storage_backend.provider_of('godparent_keys')
+        if provider is None:
+            return []
+        godparent_keys = tuple( provider.own_data()['godparent_keys'] )
+        if self.godparents_cache is None or self.godparents_cache[0] != (provider, godparent_keys):
+            provider_backend = provider.storage_backend()
+            if provider_backend is None:        # a backend that is not stored itself names keys of its own storage
+                godparents = [ storage_backend.call('bykey', [key]) for key in godparent_keys ]
+            else:
+                godparents = [ provider_backend.call('bykey', [ provider_backend.call('resolve_key', [provider.storage_key(), key]) ]) for key in godparent_keys ]
+            self.godparents_cache = ( (provider, godparent_keys), godparents )
+        return self.godparents_cache[1]
 
 
     def set_own_data(self, own_data: Inert = None):
@@ -457,6 +488,20 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_memory_backend_remove(self):
             self.store['m'] = {'x': 1}; Entry(storage_backend=self.memory, storage_key='m').remove(); self.assertEqual( self.store, {} )
 
+        def test_godparent_reaches_stored(self):    self.assertEqual( (self.base.call('get_path'), self.base.call('trim_path', [os.path.join(self.base_path, 'data_axs.json')]), self.base.parent_objects(), 'get_path' in dir(self.base.own_functions())), (os.path.realpath(self.base_path), 'data_axs.json', [], False) )
+        def test_unsaved_has_no_godparents(self):   self.assertEqual( (Entry(own_data={}).godparent_objects(), Entry(own_data={}).can('get_path')), ([], False) )
+        def test_godparents_never_in_data(self):    self.child.save(os.path.join(self.root, 'child')); self.assertEqual( (self.reload(os.path.join(self.root, 'child')), self.child.can('get_path')), ({'b': 20, '_parent_names': ['base']}, True) )   # saved: now its own
+        def test_own_code_redefines_godparent(self):
+            write_file(os.path.join(self.root, 'own', 'code_axs.py'), 'def get_path():\n    return "mine"\n'); self.assertEqual( Entry(storage_key=os.path.join(self.root, 'own')).call('get_path'), 'mine' )
+        def test_any_declared_parent_beats_godparents(self):   # even one declared after a stored parent
+            later = Entry('later', own_functions=SimpleNamespace(get_path=lambda: 'later')); self.assertEqual( Entry('kid', parent_objects=[self.base, later]).save(os.path.join(self.root, 'kid')).call('get_path'), 'later' )
+        def test_own_godparents_before_parents(self):  # stored in memory, with a parent stored on the filesystem
+            self.memory.plant('godparent_keys', ['m_godparent']); self.store['m_godparent'] = {}; m_godparent = Entry(storage_backend=self.memory, storage_key='m_godparent', own_functions=SimpleNamespace(get_path=lambda: 'from memory')); self.memory.call('loaded_entries')['m_godparent'] = m_godparent; self.store['m'] = {}; self.assertEqual( Entry(storage_backend=self.memory, storage_key='m', parent_objects=[self.base]).call('get_path'), 'from memory' )
+        def test_variant_backend_inherits_godparents(self):
+            entry = Entry(own_data={}, storage_backend=self.new_filesystem_backend()).save(os.path.join(self.root, 'v')); self.assertEqual( entry.call('get_path'), os.path.realpath(os.path.join(self.root, 'v')) )
+        def test_hierarchy_order(self):             self.assertEqual( ([o.get_name() for o in self.child.hierarchy_generator()], [o.get_name() for o in self.base.hierarchy_generator()]), (['child', 'base'], ['base', 'filesystem_entry']) )   # only one's own godparents
+        def test_unsaved_child_has_no_path(self):   self.assertEqual( (self.base.can('get_path'), self.child.can('get_path')), (True, False) )
+        def test_override_reaches_godparents(self): self.assertEqual( self.base.call('get_path', [], {'q': 1}), os.path.realpath(self.base_path) )
         def test_backend_stores_itself(self):       self.assertIs( kernel().call('bypath', [os.path.join(KERNEL_PATH, 'filesystem_storage_backend')]).storage_backend(), FILESYSTEM_STORAGE_BACKEND )
         def test_override_loads_no_code(self):      self.assertEqual( (Entry(own_data={}, parent_objects=[kernel()], is_override=True).own_functions(), kernel().own_functions() is not False), (False, True) )
         def test_backends_inherit_bykey(self):      self.assertEqual( (FILESYSTEM_STORAGE_BACKEND.find_action('bykey') is BASE_STORAGE_BACKEND.own_functions().bykey, hasattr(FILESYSTEM_STORAGE_BACKEND.own_functions(), 'bykey')), (True, False) )

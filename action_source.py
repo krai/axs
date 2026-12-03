@@ -338,6 +338,9 @@ class ActionSource(ParamSource):
             add( 'In collection', real_entry.get_containing_collection().get_name() )
         parents = real_entry.parent_objects()
         add( 'Parents', ', '.join( str(parent.get_name()) for parent in parents ) if parents else '(none)' )
+        godparents = real_entry.godparent_objects() if hasattr(real_entry, 'godparent_objects') else []
+        if godparents:
+            add( 'Godparents', ', '.join( str(godparent.get_name()) for godparent in godparents ) )
 
         own_functions = real_entry.own_functions() if isinstance(real_entry, ActionSource) else None
         if inspect.getdoc(own_functions) and inspect.ismodule(own_functions):
@@ -346,7 +349,8 @@ class ActionSource(ParamSource):
         seen_actions = set()
         for source_object, functions in functions_by_source(real_entry):
             lines.append('')
-            lines.append( ('Own functions' if source_object is real_entry else f"Functions inherited from {source_object.get_name()}") + ':' )
+            kinship = 'from godparent' if any(source_object is godparent for godparent in godparents) else 'inherited from'
+            lines.append( ('Own functions' if source_object is real_entry else f"Functions {kinship} {source_object.get_name()}") + ':' )
             for function_name, function_object in functions:
                 note = '  [shadowed by an earlier definition]' if function_name in seen_actions else ''
                 lines.append( help_line('    '+function_name, first_line(function_object.__doc__) + note) )

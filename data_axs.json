@@ -1,5 +1,5 @@
 {
-    "__version__": "0.4.29",
+    "__version__": "0.4.30",
     "core_collection_key": "core_collection",
     "work_collection_key": [ "@", "py:os.environ.get", [ "AXS_WORK_COLLECTION", "~/work_collection" ] ],
     "_contained_entries": [ [ "@", "get", "work_collection_key" ], [ "@", "get", "core_collection_key" ],
