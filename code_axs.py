@@ -1,7 +1,9 @@
 """axs04: the code of the kernel Entry, the starting point for finding everything else.
 
-The kernel Entry inherits core_collection's code (byname() and others) and redefines only walk(),
-so that every such function searches the collections of collection_search_path, in order.
+The kernel Entry is the root collection: its _contained_entries list the places where everything else is found, in search order
+(work_collection, core_collection, the storage backends), and it inherits walk() and byname() from core_collection, its parent.
+The locations of the two collections are stated once, as core_collection_key and work_collection_key (relative keys are relative
+to the kernel Entry), and used by the contents, by the actions core_collection() and work_collection(), and by the bootstrap.
 """
 
 
@@ -17,25 +19,36 @@ def version(__version__) -> str:
     return __version__
 
 
-def core_collection(core_collection_path, __real_entry__):
-    """Return core_collection, found at core_collection_path relative to the kernel Entry.
+def core_collection(core_collection_key, __real_entry__):
+    """Return core_collection, found at core_collection_key (relative to the kernel Entry).
 
         Usage examples:
             axs core_collection , get_name                                           # => core_collection
     """
     storage_backend = __real_entry__.storage_backend()
-    return storage_backend.call('bykey', [ storage_backend.call('resolve_key', [__real_entry__.storage_key(), core_collection_path]) ])
+    return storage_backend.call('bykey', [ storage_backend.call('resolve_key', [__real_entry__.storage_key(), core_collection_key]) ])
 
 
-def walk(collection_search_path, __entry__):
-    """Yield the Entries of each collection in collection_search_path in turn, where each element names a kernel action
-        that returns a collection. Each collection is walked by its own walk(), so the first match of a name wins.
+def work_collection(work_collection_key, __real_entry__):
+    """Return the work collection, found at work_collection_key: by default the environment variable AXS_WORK_COLLECTION,
+        or ~/work_collection without it (another one can be given: --work_collection_key=...). Being asked for explicitly,
+        it is created if there is no data there yet, as an empty collection inheriting from core_collection; lookups by name never create it.
+        Existing data is never overwritten: if it is not an axs04 collection (say, a work_collection of an earlier axs, whose contents
+        are in contained_entries), ValueError is raised and the files are left as they are.
 
         Usage examples:
-            axs walk
+            axs get work_collection_key
     """
-    for collection_action_name in collection_search_path:
-        yield from __entry__.call(collection_action_name).call('walk')
+    storage_backend = __real_entry__.storage_backend()
+    collection      = storage_backend.call('bykey', [ storage_backend.call('resolve_key', [__real_entry__.storage_key(), work_collection_key]) ])
+    existing_data   = collection.own_data()
+    if not existing_data:
+        collection.set_own_data({ '_parent_names': [ 'core_collection' ], '_contained_entries': [] })
+        collection.save()
+    elif type(existing_data.get('_contained_entries'))!=list:
+        raise ValueError(f"{collection.storage_key()} holds data that is not an axs04 collection (perhaps from an earlier axs): "
+                         f"it is left untouched. Point AXS_WORK_COLLECTION (or --work_collection_key) at another directory.")
+    return collection
 
 
 def bypath(path: str, __real_entry__):

@@ -1,35 +1,39 @@
 """axs04: the code of core_collection, inherited by every collection.
 
-A collection is an Entry with _contained_entries in its own data: a dictionary mapping the names of the Entries
-it contains to their keys relative to its own (for the filesystem storage backend, relative paths).
+A collection is an Entry with _contained_entries in its own data: a list of the keys of the Entries it contains, in search order,
+each relative to its own key or absolute (for the filesystem storage backend, paths, where ~ means the home directory).
+An Entry's name comes from its key (its directory's name). Collections name core_collection as a parent to get this code.
 The leading underscore keeps contents from being inherited: a collection's descendants do not appear to contain its Entries.
+The kernel Entry is the root collection: its contents are the places where everything else is found.
 """
 
 
-def walk(__real_entry__):
+def walk(__entry__):
     """Yield the collection itself, then the Entries it contains, in order, walking into contained collections depth-first.
         Contained collections are recognised by _contained_entries in their own data, and walked by this very function,
-        so they need no code of their own. Each Entry is found through the collection's storage backend, so it is the cached one.
+        without calling any action on them. Each Entry is found through the collection's storage backend, so it is the cached one;
+        a listed Entry whose key holds nothing yet is yielded empty. The contents are looked up through the call,
+        so a call can search a different list: byname foo --_contained_entries,=core_collection
 
         Usage examples:
             axs core_collection , walk
     """
-    collection      = __real_entry__
+    collection      = __entry__.real_entry()
     storage_backend = collection.storage_backend()
     yield collection
 
-    for entry_name, relative_key in collection['_contained_entries'].items():
+    for relative_key in __entry__['_contained_entries']:
         contained_entry = storage_backend.call('bykey', [ storage_backend.call('resolve_key', [collection.storage_key(), relative_key]) ])
         contained_entry.set_containing_collection(collection)
         if '_contained_entries' in contained_entry.own_data():
-            yield from walk(contained_entry)
+            yield from walk(contained_entry)         # a plain function call: the contained collection's own data is all it needs
         else:
             yield contained_entry
 
 
 def byname(entry_name: str, __entry__):
     """Return the first Entry named entry_name found by walk(), or None if there is none.
-        walk() is called as an action, so that an Entry inheriting this code can redefine it (as the kernel Entry does).
+        walk() is called as an action, so that an Entry inheriting this code could redefine it.
 
         Usage examples:
             axs byname baz , get greeting                                            # => hello from baz

@@ -90,6 +90,10 @@ axs fresh_entry "$TEMP_DIR/hello" , plant message Hello , save >/dev/null
 assert "axs bypath $TEMP_DIR/hello , get message" Hello
 assert "axs fresh_entry ---own_data='{\"x\": 1}'" "axs fresh_entry '---own_data={\"x\": 1}'"
 assert "$(axs fresh_entry ---own_data='{"x": 1}') , get x" 1          # the printed command line works as it is
+assert 'AXS_WORK_COLLECTION=/elsewhere/wc axs get work_collection_key' /elsewhere/wc
+assert "axs work_collection --work_collection_key=\"$TEMP_DIR/wc\" , entry_data" "{'_parent_names': ['core_collection'], '_contained_entries': []}"
+assert "axs byname foo --work_collection_key=\"$TEMP_DIR/never\" , get_name ; test -e \"$TEMP_DIR/never\" || echo not created" "foo
+not created"
 assert_end entry_creation
 
 assert 'axs help help | grep -c "^Signature .*: help(action_name: str = None) -> str$"' 1

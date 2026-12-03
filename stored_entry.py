@@ -206,6 +206,7 @@ class Entry(ActionSource):
     @on_real_entry
     def save(self, storage_key=None):
         """Store this Entry's own data, under its current storage key or under the given one ("save as").
+            An Entry that has never been stored, given no key, is stored in the current directory under its name.
             Saving under a new key keeps the old copy in storage; the Entry then refers to the new one.
             The saved Entry becomes the one its storage backend keeps for its key (see base_storage_backend's loaded_entries()).
             Only data is written, never code. On an override, real_entry() is saved instead.
@@ -214,6 +215,10 @@ class Entry(ActionSource):
             Usage examples:
                 axs fresh_entry hello , plant message Hello , save
         """
+        if storage_key is None and self.storage_key() is None:
+            if not self.get_name():
+                raise ValueError("an Entry that has never been stored needs a storage key or a name to be saved")
+            storage_key = os.path.join(os.getcwd(), self.get_name())
         if storage_key is not None:
             self.own_data()                     # load data and code from the old location (if any) before leaving it
             self.own_functions()
@@ -221,8 +226,6 @@ class Entry(ActionSource):
             if self.storage_backend() is None:
                 self.assigned_storage_backend = FILESYSTEM_STORAGE_BACKEND
             self.assigned_storage_key = self.storage_backend().call('canonical_key', [storage_key])
-        elif self.storage_key() is None:
-            raise ValueError(f"[{self.get_name()}] an Entry that has never been stored needs a storage key to be saved")
 
         self.assigned_storage_key = self.storage_backend().call('save_data', [self.storage_key(), self.own_data()])
         self.storage_backend().call('loaded_entries')[ self.storage_key() ] = self
@@ -301,9 +304,9 @@ BASE_STORAGE_BACKEND = FILESYSTEM_STORAGE_BACKEND.parent_objects()[0]       # th
 
 def kernel():
     """Return the kernel Entry: the starting point for finding everything else, always the same cached object.
-        Its parent, core_collection (which provides byname() and other collection code), is found by path, never by name,
-        since names are resolved through the kernel Entry itself: the kernel Entry's own core_collection() finds it,
-        and it is attached the first time the kernel Entry is asked for.
+        It is the root collection, and its parent, core_collection (which provides walk(), byname() and other collection code),
+        is found by its key, never by name, since names are resolved through the kernel Entry's walk, which is that code:
+        the kernel Entry's own core_collection() finds it, and it is attached the first time the kernel Entry is asked for.
     """
     kernel_entry = FILESYSTEM_STORAGE_BACKEND.call('bykey', [KERNEL_PATH])
     if not kernel_entry.parent_objects():
@@ -360,7 +363,9 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_code_inherited_by_unsaved(self):   self.assertEqual( self.child.call('add3'), 21 )
         def test_storage_key_is_canonical(self):    self.assertEqual( Entry(storage_key=os.path.join(self.root, 'x', '..', 'base')).storage_key(), os.path.realpath(self.base_path) )
         def test_unsaved_has_no_key(self):          self.assertEqual( (self.child.storage_key(), self.child.storage_backend()), (None, None) )
-        def test_unsaved_cannot_save(self):         self.assertRaises( ValueError, self.child.save )
+        def test_unnamed_unsaved_cannot_save(self): self.assertRaises( ValueError, Entry(own_data={'x': 1}).save )
+        def test_save_without_key_uses_cwd(self):
+            temp_dir = tempfile.TemporaryDirectory(); self.addCleanup(temp_dir.cleanup); old_cwd = os.getcwd(); os.chdir(temp_dir.name); self.addCleanup(os.chdir, old_cwd); self.assertEqual( Entry('here', {'x': 1}).save().storage_key(), os.path.join(os.path.realpath(temp_dir.name), 'here') )
         def test_unsaved_cannot_remove(self):       self.assertRaises( ValueError, self.child.remove )
         def test_no_code_file(self):                self.assertIs( self.child.save(os.path.join(self.root, 'child')).own_functions(), False )
         def test_data_loaded_lazily(self):
@@ -420,6 +425,8 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             direct = Entry(storage_backend=self.fs, storage_key=self.base_path).save(); self.assertIs( self.bypath(self.base_path), direct )
 
 
+    KNOWN_NAMES = { os.path.basename(KERNEL_PATH), 'core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial', 'filesystem_storage_backend', 'base_storage_backend' }
+
     class TestCoreCollection(unittest.TestCase):
 
         def setUp(self):
@@ -448,12 +455,19 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_named_after_directory(self):       self.assertEqual( self.kernel.get_name(), os.path.basename(KERNEL_PATH) )
         def test_version(self):                     self.assertRegex( self.kernel.call('version'), r'^\d+\.\d+\.\d+$' )
         def test_parent_is_core_collection(self): self.assertEqual( ([p.get_name() for p in self.kernel.parent_objects()], self.kernel['_parent_names']), (['core_collection'], ['core_collection']) )
-        def test_not_a_collection(self):            self.assertNotIn( '_contained_entries', self.kernel.own_data() )
-        def test_core_collection(self):             self.assertIs( self.kernel.call('core_collection'), FILESYSTEM_STORAGE_BACKEND.call('bykey', [os.path.join(KERNEL_PATH, 'core_collection')]) )
-        def test_walk_follows_search_path(self):    self.assertEqual( [e.get_name() for e in self.kernel.call('walk')], ['core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial'] )
+        def test_kernel_is_root_collection(self):   self.assertIs( next(self.kernel.call('walk')), self.kernel )
+        def test_core_collection(self):             self.assertEqual( (self.kernel.call('core_collection'), self.kernel.call('byname', ['core_collection'])), (FILESYSTEM_STORAGE_BACKEND.call('bykey', [os.path.join(KERNEL_PATH, 'core_collection')]),)*2 )
+        def test_kernel_walk(self):                 self.assertEqual( [e.get_name() for e in self.kernel.call('walk') if e.get_name() in KNOWN_NAMES], [os.path.basename(KERNEL_PATH), 'core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial', 'filesystem_storage_backend', 'base_storage_backend'] )   # whatever work_collection holds is left out
         def test_byname(self):                      self.assertEqual( [self.kernel.call('byname', [n]).get_name() for n in ('core_collection', 'foo', 'baz')], ['core_collection', 'foo', 'baz'] )
         def test_byname_missing(self):              self.assertIsNone( self.kernel.call('byname', ['missing']) )
-        def test_search_path_is_a_parameter(self):  self.assertIsNone( self.kernel.call('byname', ['foo'], {'collection_search_path': []}) )
+        def test_work_collection_listed_by_key(self): self.assertEqual( [e.storage_key() for e in self.kernel.call('walk')][1], FILESYSTEM_STORAGE_BACKEND.call('canonical_key', [FILESYSTEM_STORAGE_BACKEND.call('resolve_key', [KERNEL_PATH, self.kernel['work_collection_key']])]) )
+        def test_work_collection_created_when_asked(self):
+            temp_dir = tempfile.TemporaryDirectory(); self.addCleanup(temp_dir.cleanup); key = os.path.join(temp_dir.name, 'my_wc'); self.assertEqual( (self.kernel.call('byname', ['work_collection'], {'work_collection_key': key}), self.kernel.call('work_collection', [], {'work_collection_key': key}).get_name(), Entry(storage_key=key).own_data()), (None, 'my_wc', {'_parent_names': ['core_collection'], '_contained_entries': []}) )
+        def test_work_collection_never_overwrites(self):
+            temp_dir = tempfile.TemporaryDirectory(); self.addCleanup(temp_dir.cleanup); old = '{"_parent_entries": [["^", "core_collection"]], "tags": ["collection"], "contained_entries": {"x": "x"}}'; os.makedirs(os.path.join(temp_dir.name, 'wc')); write_file(os.path.join(temp_dir.name, 'wc', 'data_axs.json'), old); self.assertRaises( ValueError, self.kernel.call, 'work_collection', [], {'work_collection_key': os.path.join(temp_dir.name, 'wc')} ); self.assertEqual( open(os.path.join(temp_dir.name, 'wc', 'data_axs.json')).read(), old )
+        def test_contents_are_a_parameter(self):    self.assertEqual( (self.kernel.call('byname', ['foo'], {'_contained_entries': ['filesystem_storage_backend']}), self.kernel.call('byname', ['foo'], {'_contained_entries': ['core_collection']}).get_name()), (None, 'foo') )
+        def test_nested_collection_searchable(self): self.assertEqual( self.kernel.call('byname', ['examples_collection']).call('byname', ['baz']).get_name(), 'baz' )
+        def test_backends_found_by_name(self):      self.assertEqual( [self.kernel.call('byname', [n]) for n in ('filesystem_storage_backend', 'base_storage_backend')], [FILESYSTEM_STORAGE_BACKEND, BASE_STORAGE_BACKEND] )
         def test_bypath_gives_cached_entry(self):   self.assertIs( self.kernel.call('bypath', [os.path.join(KERNEL_PATH, 'core_collection', 'examples_collection', 'foo')]), self.kernel.call('byname', ['foo']) )
         def test_execute_from_kernel(self):         self.assertEqual( self.kernel.execute([ ['byname', 'baz'], ['get', 'foo_only'] ]), 'inherited from foo' )   # axs byname baz , get foo_only
         def test_execute_fresh_entry_pipeline(self):

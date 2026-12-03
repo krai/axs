@@ -1,8 +1,11 @@
 {
-    "_contained_entries": {
-        "foo": "foo",
-        "bar_collection": "bar_collection",
-        "pyramid": "pyramid",
-        "factorial": "factorial"
-    }
+    "_parent_names": [
+        "core_collection"
+    ],
+    "_contained_entries": [
+        "foo",
+        "bar_collection",
+        "pyramid",
+        "factorial"
+    ]
 }

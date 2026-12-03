@@ -18,9 +18,10 @@ import shutil
 import sys
 
 def canonical_key(storage_key):
-    """Return the canonical form of a storage key: the absolute real path, so that different spellings of a path give one key.
+    """Return the canonical form of a storage key: the absolute real path, so that different spellings of a path give one key
+        (a leading ~ meaning the home directory).
     """
-    return os.path.realpath(storage_key)
+    return os.path.realpath( os.path.expanduser(storage_key) )
 
 
 def name_from_key(storage_key):
@@ -38,7 +39,7 @@ def resolve_key(storage_key, relative_path):
         Usage examples:
             axs storage_backend , resolve_key /some/path entry                       # => /some/path/entry
     """
-    return os.path.join(storage_key, relative_path)
+    return os.path.join(storage_key, os.path.expanduser(relative_path))     # an absolute path (or ~/...) stands for itself
 
 
 def load_data(storage_key, data_file_name):
@@ -102,6 +103,7 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             save_data(self.key, {"a": 1}, DATA)
             with open(os.path.join(self.key, CODE), 'w') as code_file: code_file.write('def double(a):\n    return 2*a\n')
 
+        def test_home_in_keys(self):                self.assertEqual( (canonical_key('~/x'), resolve_key('/elsewhere', '~/x')), (os.path.realpath(os.path.expanduser('~/x')), os.path.expanduser('~/x')) )
         def test_round_trip(self):                  self.assertEqual( load_data(self.key, DATA), {'a': 1} )
         def test_missing_data_is_empty(self):       self.assertEqual( load_data(self.root, DATA), {} )
         def test_missing_code_is_false(self):       self.assertIs( load_functions(self.root, CODE), False )
