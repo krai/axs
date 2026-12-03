@@ -94,6 +94,9 @@ assert 'AXS_WORK_COLLECTION=/elsewhere/wc axs get work_collection_key' /elsewher
 assert "axs work_collection --work_collection_key=\"$TEMP_DIR/wc\" , entry_data" "{'_parent_names': ['core_collection'], '_contained_entries': []}"
 assert "axs byname foo --work_collection_key=\"$TEMP_DIR/never\" , get_name ; test -e \"$TEMP_DIR/never\" || echo not created" "foo
 not created"
+assert "axs fresh_entry ---own_data='{\"greeting\": \"hi\"}' , attach --work_collection_key=\"$TEMP_DIR/wc2\" , save hello , , byname hello --work_collection_key=\"$TEMP_DIR/wc2\" , get greeting" hi
+assert "axs byname hello --work_collection_key=\"$TEMP_DIR/wc2\" , detach , , byname hello --work_collection_key=\"$TEMP_DIR/wc2\" ; test -d \"$TEMP_DIR/wc2/hello\" && echo kept" "None
+kept"
 assert_end entry_creation
 
 assert 'axs help help | grep -c "^Signature .*: help(action_name: str = None) -> str$"' 1

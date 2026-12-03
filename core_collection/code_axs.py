@@ -43,3 +43,32 @@ def byname(entry_name: str, __entry__):
         if candidate_entry.get_name()==entry_name:
             return candidate_entry
     return None
+
+
+def contains(entry_key, __real_entry__):
+    """Return the element of _contained_entries that refers to the same key as entry_key (relative or absolute), or None.
+    """
+    storage_backend = __real_entry__.storage_backend()
+    canonical       = lambda key: storage_backend.call('canonical_key', [ storage_backend.call('resolve_key', [__real_entry__.storage_key(), key]) ])
+    target          = canonical(entry_key)
+    return next( (listed for listed in __real_entry__.own_data().get('_contained_entries', []) if canonical(listed)==target), None )
+
+
+def add_contained(entry_key, __real_entry__):
+    """Add entry_key (relative to the collection, or absolute) to the end of _contained_entries, unless it is already listed,
+        and save the collection. Returns the collection.
+    """
+    if contains(entry_key, __real_entry__) is None:
+        __real_entry__.plant('_contained_entries+', [ entry_key ]).save()
+    return __real_entry__
+
+
+def remove_contained(entry_key, __real_entry__):
+    """Remove the element of _contained_entries that refers to the same key as entry_key, if any, and save the collection.
+        Nothing on disk is removed but the listing. Returns the collection.
+    """
+    listed = contains(entry_key, __real_entry__)
+    if listed is not None:
+        __real_entry__['_contained_entries'] = [ key for key in __real_entry__.own_data()['_contained_entries'] if key!=listed ]
+        __real_entry__.save()
+    return __real_entry__

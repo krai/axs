@@ -121,8 +121,52 @@ class Entry(ActionSource):
         return self.containing_collection_object
 
 
+    @on_real_entry
+    def attach(self, collection_name: str = None, work_collection_key: str = None):
+        """Make this Entry, which has never been stored, belong to a collection: by default the work collection (see the kernel's
+            work_collection(), which creates it if needed), otherwise the collection found by name. Nothing is written yet:
+            its first save() stores it in the collection, under its name or the key given to save(), and then lists it there (see save()).
+            work_collection_key, if given, says where the work collection is (also for finding a collection by name).
+            Returns the Entry itself.
+
+            Usage examples:
+                axs fresh_entry ---own_data='{"greeting": "hi"}' , attach --work_collection_key="$PWD/wc" , save hello , get_containing_collection , contains hello   # => hello
+        """
+        if self.storage_key() is not None:
+            raise ValueError(f"[{self.get_name()}] is already stored at {self.storage_key()}: only an Entry that has never been stored can be attached")
+        where = {} if work_collection_key is None else { 'work_collection_key': work_collection_key }
+        if collection_name is None:
+            collection = kernel().call('work_collection', [], where)
+        else:
+            collection = kernel().call('byname', [collection_name], where)
+            if collection is None or '_contained_entries' not in collection.own_data():
+                raise LookupError(f"[{self.get_name()}] there is no collection named '{collection_name}' to attach to")
+
+        self.set_containing_collection(collection)
+        self.awaiting_listing = True
+        return self
+
+
+    @on_real_entry
+    def detach(self):
+        """Make this Entry stop belonging to its collection: it is removed from the collection's list (if it was listed),
+            and forgets both the collection and its key. Its directory stays where it is, unlisted; a later save() stores the Entry
+            in the current directory (see save()), and remove() deletes it. Returns the Entry itself.
+        """
+        collection = self.get_containing_collection()
+        if collection is None:
+            raise ValueError(f"[{self.get_name()}] does not belong to a collection")
+        if not getattr(self, 'awaiting_listing', False):
+            collection.call('remove_contained', [ self.storage_key() ])
+        self.set_containing_collection(None)
+        self.forget_storage_key()
+        self.awaiting_listing = False
+        return self
+
+
     def set_containing_collection(self, containing_collection):
-        """Record the collection that contains this Entry. Called by collections as they walk their contents.
+        """Record the collection that contains this Entry, in memory only: called by collections as they walk their contents,
+            and by attach() and detach(), which also take care of the key and the collection's list.
         """
         self.containing_collection_object = containing_collection
 
@@ -207,6 +251,8 @@ class Entry(ActionSource):
     def save(self, storage_key=None):
         """Store this Entry's own data, under its current storage key or under the given one ("save as").
             An Entry that has never been stored, given no key, is stored in the current directory under its name.
+            The first save of an attached Entry (see attach()) resolves the key, or its name if no key is given, against its collection,
+            stores it there, takes its name from the key, and then lists it in the collection, last: the only save that writes two things.
             Saving under a new key keeps the old copy in storage; the Entry then refers to the new one.
             The saved Entry becomes the one its storage backend keeps for its key (see base_storage_backend's loaded_entries()).
             Only data is written, never code. On an override, real_entry() is saved instead.
@@ -215,7 +261,16 @@ class Entry(ActionSource):
             Usage examples:
                 axs fresh_entry hello , plant message Hello , save
         """
-        if storage_key is None and self.storage_key() is None:
+        listed_key = None
+        if getattr(self, 'awaiting_listing', False):
+            collection  = self.get_containing_collection()
+            listed_key  = storage_key if storage_key is not None else self.get_name()
+            if not listed_key:
+                raise ValueError("an attached Entry needs a name, or a key given to save(), to be stored in its collection")
+            if self.storage_backend() is None:
+                self.assigned_storage_backend = collection.storage_backend()
+            storage_key = self.storage_backend().call('resolve_key', [collection.storage_key(), listed_key])
+        elif storage_key is None and self.storage_key() is None:
             if not self.get_name():
                 raise ValueError("an Entry that has never been stored needs a storage key or a name to be saved")
             storage_key = os.path.join(os.getcwd(), self.get_name())
@@ -226,9 +281,14 @@ class Entry(ActionSource):
             if self.storage_backend() is None:
                 self.assigned_storage_backend = FILESYSTEM_STORAGE_BACKEND
             self.assigned_storage_key = self.storage_backend().call('canonical_key', [storage_key])
+            if listed_key is not None:          # an attached Entry is found in its collection by the name its key gives
+                self.name = self.storage_backend().call('name_from_key', [self.assigned_storage_key])
 
         self.assigned_storage_key = self.storage_backend().call('save_data', [self.storage_key(), self.own_data()])
         self.storage_backend().call('loaded_entries')[ self.storage_key() ] = self
+        if listed_key is not None:              # the collection's list is written last, naming only what is stored
+            self.get_containing_collection().call('add_contained', [ listed_key ])
+            self.awaiting_listing = False
         return self
 
 
@@ -451,6 +511,9 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             """
             self.kernel = kernel()
 
+        def temp_key(self, name):
+            temp_dir = tempfile.TemporaryDirectory(); self.addCleanup(temp_dir.cleanup); return os.path.join(temp_dir.name, name)
+
         def test_one_kernel(self):                  self.assertIs( kernel(), self.kernel )
         def test_named_after_directory(self):       self.assertEqual( self.kernel.get_name(), os.path.basename(KERNEL_PATH) )
         def test_version(self):                     self.assertRegex( self.kernel.call('version'), r'^\d+\.\d+\.\d+$' )
@@ -465,6 +528,21 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             temp_dir = tempfile.TemporaryDirectory(); self.addCleanup(temp_dir.cleanup); key = os.path.join(temp_dir.name, 'my_wc'); self.assertEqual( (self.kernel.call('byname', ['work_collection'], {'work_collection_key': key}), self.kernel.call('work_collection', [], {'work_collection_key': key}).get_name(), Entry(storage_key=key).own_data()), (None, 'my_wc', {'_parent_names': ['core_collection'], '_contained_entries': []}) )
         def test_work_collection_never_overwrites(self):
             temp_dir = tempfile.TemporaryDirectory(); self.addCleanup(temp_dir.cleanup); old = '{"_parent_entries": [["^", "core_collection"]], "tags": ["collection"], "contained_entries": {"x": "x"}}'; os.makedirs(os.path.join(temp_dir.name, 'wc')); write_file(os.path.join(temp_dir.name, 'wc', 'data_axs.json'), old); self.assertRaises( ValueError, self.kernel.call, 'work_collection', [], {'work_collection_key': os.path.join(temp_dir.name, 'wc')} ); self.assertEqual( open(os.path.join(temp_dir.name, 'wc', 'data_axs.json')).read(), old )
+        def test_attach_then_save(self):
+            key = self.temp_key('wc'); hello = Entry('hello', {'greeting': 'hi'}).call('attach', [], {'work_collection_key': key}); listed_before = Entry(storage_key=key).own_data()['_contained_entries']; hello.save(); hello.save(); self.assertEqual( (listed_before, Entry(storage_key=key).own_data()['_contained_entries'], self.kernel.call('byname', ['hello'], {'work_collection_key': key})['greeting']), ([], ['hello'], 'hi') )
+        def test_attach_by_collection_name(self):
+            key = self.temp_key('my_wc'); self.kernel.call('work_collection', [], {'work_collection_key': key}); self.assertEqual( Entry('x', {}).call('attach', ['my_wc'], {'work_collection_key': key}).save().storage_key(), os.path.join(os.path.realpath(key), 'x') )
+        def test_attach_refusals(self):             self.assertEqual( [self.assertRaises(LookupError, Entry('x', {}).attach, name) for name in ('foo', 'no_such')], [None]*2 )
+        def test_attached_saved_under_given_key(self):  # a named and an unnamed Entry, each saved under a key relative to the collection
+            key = self.temp_key('wc'); entries = [ Entry(name, {}).call('attach', [], {'work_collection_key': key}).save(saved_as) for name, saved_as in (('hello', 'hello2'), (None, 'hello3')) ]; self.assertEqual( ([e.storage_key() for e in entries], [e.get_name() for e in entries], Entry(storage_key=key).own_data()['_contained_entries']), ([os.path.join(os.path.realpath(key), n) for n in ('hello2', 'hello3')], ['hello2', 'hello3'], ['hello2', 'hello3']) )
+        def test_attached_unnamed_needs_key(self):  self.assertRaises( ValueError, Entry(None, {}).call('attach', [], {'work_collection_key': self.temp_key('wc')}).save )
+        def test_attached_saved_elsewhere_listed_absolutely(self):
+            elsewhere = self.temp_key('far'); entry = Entry('e', {}).call('attach', [], {'work_collection_key': self.temp_key('wc')}).save(elsewhere); self.assertEqual( (entry.storage_key(), entry.get_containing_collection().call('contains', [elsewhere])), (os.path.realpath(elsewhere), elsewhere) )
+        def test_attach_stored_refused(self):       self.assertRaises( ValueError, self.kernel.call('byname', ['foo']).attach )
+        def test_detach_keeps_directory(self):
+            key = self.temp_key('wc'); hello = Entry('hello', {'g': 1}).call('attach', [], {'work_collection_key': key}).save(); path = hello.storage_key(); hello.detach(); self.assertEqual( (Entry(storage_key=key).own_data()['_contained_entries'], os.path.isdir(path), hello.storage_key(), hello.get_containing_collection()), ([], True, None, None) )
+        def test_index_actions(self):
+            collection = self.kernel.call('work_collection', [], {'work_collection_key': self.temp_key('wc')}); collection.call('add_contained', ['a']); collection.call('add_contained', [os.path.join(collection.storage_key(), 'a')]); collection.call('add_contained', ['b']); collection.call('remove_contained', ['a']); self.assertEqual( (Entry(storage_key=collection.storage_key()).own_data()['_contained_entries'], collection.call('contains', ['b'])), (['b'], 'b') )
         def test_contents_are_a_parameter(self):    self.assertEqual( (self.kernel.call('byname', ['foo'], {'_contained_entries': ['filesystem_storage_backend']}), self.kernel.call('byname', ['foo'], {'_contained_entries': ['core_collection']}).get_name()), (None, 'foo') )
         def test_nested_collection_searchable(self): self.assertEqual( self.kernel.call('byname', ['examples_collection']).call('byname', ['baz']).get_name(), 'baz' )
         def test_backends_found_by_name(self):      self.assertEqual( [self.kernel.call('byname', [n]) for n in ('filesystem_storage_backend', 'base_storage_backend')], [FILESYSTEM_STORAGE_BACKEND, BASE_STORAGE_BACKEND] )
