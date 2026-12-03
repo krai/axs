@@ -52,7 +52,7 @@ def load_data(storage_key, data_file_name):
         return json.load(data_file)
 
 
-def save_data(storage_key, own_data, data_file_name):
+def save_data(storage_key, own_data: 'Inert', data_file_name):     # the data is written as it is, expressions included
     """Write the data under the key, creating the Entry's directory if necessary, and return the key.
         The data file is replaced in one step, so an interrupted save never leaves a half-written file behind.
         Only the data file is written: any code or other files in the directory are left untouched.

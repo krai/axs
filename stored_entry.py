@@ -502,6 +502,8 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_hierarchy_order(self):             self.assertEqual( ([o.get_name() for o in self.child.hierarchy_generator()], [o.get_name() for o in self.base.hierarchy_generator()]), (['child', 'base'], ['base', 'filesystem_entry']) )   # only one's own godparents
         def test_unsaved_child_has_no_path(self):   self.assertEqual( (self.base.can('get_path'), self.child.can('get_path')), (True, False) )
         def test_override_reaches_godparents(self): self.assertEqual( self.base.call('get_path', [], {'q': 1}), os.path.realpath(self.base_path) )
+        def test_save_stores_expressions_as_they_are(self):
+            data = {'n': 5, 'double': ['@', 'py:operator.mul', [], {'a': ['@', 'get', 'n'], 'b': 2}]}; entry = Entry('calc', deepcopy(data)).save(os.path.join(self.root, 'calc')); self.assertEqual( (self.reload(os.path.join(self.root, 'calc')), entry['double']), (data, 10) )
         def test_backend_stores_itself(self):       self.assertIs( kernel().call('bypath', [os.path.join(KERNEL_PATH, 'filesystem_storage_backend')]).storage_backend(), FILESYSTEM_STORAGE_BACKEND )
         def test_override_loads_no_code(self):      self.assertEqual( (Entry(own_data={}, parent_objects=[kernel()], is_override=True).own_functions(), kernel().own_functions() is not False), (False, True) )
         def test_backends_inherit_bykey(self):      self.assertEqual( (FILESYSTEM_STORAGE_BACKEND.find_action('bykey') is BASE_STORAGE_BACKEND.own_functions().bykey, hasattr(FILESYSTEM_STORAGE_BACKEND.own_functions(), 'bykey')), (True, False) )
