@@ -97,6 +97,8 @@ not created"
 assert "axs fresh_entry ---own_data='{\"greeting\": \"hi\"}' , attach --work_collection_key=\"$TEMP_DIR/wc2\" , save hello , , byname hello --work_collection_key=\"$TEMP_DIR/wc2\" , get greeting" hi
 assert "axs byname hello --work_collection_key=\"$TEMP_DIR/wc2\" , detach , , byname hello --work_collection_key=\"$TEMP_DIR/wc2\" ; test -d \"$TEMP_DIR/wc2/hello\" && echo kept" "None
 kept"
+assert "AXS_WORK_COLLECTION=\"$TEMP_DIR/wc3\" axs work_collection , get_name ; AXS_WORK_COLLECTION=\"$TEMP_DIR/wc3\" axs byname foo , get greeting" "wc3
+hello from foo"         # an existing work collection, walked first, must not need lookups that walk to it again
 assert_end entry_creation
 
 assert 'axs help help | grep -c "^Signature .*: help(action_name: str = None) -> str$"' 1

@@ -1,7 +1,9 @@
 """axs04: the code of the kernel Entry, the starting point for finding everything else.
 
 The kernel Entry is the root collection: its _contained_entries list the places where everything else is found, in search order
-(work_collection, core_collection, the storage backends), and it inherits walk() and byname() from core_collection, its parent.
+(work_collection, the storage backends, core_collection), and it inherits walk() and byname() from core_collection, its parent.
+A collection's parents must be found earlier in the walk than the collection itself, since finding them by name walks again:
+hence the storage backends, which collections stored elsewhere inherit from, come before core_collection.
 The locations of the two collections are stated once, as core_collection_key and work_collection_key (relative keys are relative
 to the kernel Entry), and used by the contents, by the actions core_collection() and work_collection(), and by the bootstrap.
 """

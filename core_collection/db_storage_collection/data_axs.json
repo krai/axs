@@ -1,0 +1,4 @@
+{
+    "_parent_names": [ "core_collection" ],
+    "_contained_entries": [ "mongodb_collection", "people_collection" ]
+}

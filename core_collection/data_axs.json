@@ -1,5 +1,6 @@
 {
     "_contained_entries": [
-        "examples_collection"
+        "examples_collection",
+        "db_storage_collection"
     ]
 }

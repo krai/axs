@@ -284,6 +284,7 @@ class Entry(ActionSource):
             An Entry that has never been stored, given no key, is stored in the current directory under its name.
             The first save of an attached Entry (see attach()) resolves the key, or its name if no key is given, against its collection,
             stores it there, takes its name from the key, and then lists it in the collection, last: the only save that writes two things.
+            An Entry without a name takes its name from its key when saved.
             Saving under a new key keeps the old copy in storage; the Entry then refers to the new one.
             The saved Entry becomes the one its storage backend keeps for its key (see base_storage_backend's loaded_entries()).
             Only data is written, never code. On an override, real_entry() is saved instead.
@@ -298,8 +299,8 @@ class Entry(ActionSource):
             listed_key  = storage_key if storage_key is not None else self.get_name()
             if not listed_key:
                 raise ValueError("an attached Entry needs a name, or a key given to save(), to be stored in its collection")
-            if self.storage_backend() is None:
-                self.assigned_storage_backend = collection.storage_backend()
+            if self.storage_backend() is None:      # whatever stores the collection's contents (say, a MongoDB collection itself)
+                self.assigned_storage_backend = collection.get('contents_storage_backend') or collection.storage_backend()
             storage_key = self.storage_backend().call('resolve_key', [collection.storage_key(), listed_key])
         elif storage_key is None and self.storage_key() is None:
             if not self.get_name():
@@ -312,8 +313,8 @@ class Entry(ActionSource):
             if self.storage_backend() is None:
                 self.assigned_storage_backend = FILESYSTEM_STORAGE_BACKEND
             self.assigned_storage_key = self.storage_backend().call('canonical_key', [storage_key])
-            if listed_key is not None:          # an attached Entry is found in its collection by the name its key gives
-                self.name = self.storage_backend().call('name_from_key', [self.assigned_storage_key])
+            if listed_key is not None or self.name is None:     # an attached Entry is found in its collection by the name its key gives,
+                self.name = self.storage_backend().call('name_from_key', [self.assigned_storage_key])   # and an unnamed one is named after it
 
         self.assigned_storage_key = self.storage_backend().call('save_data', [self.storage_key(), self.own_data()])
         self.storage_backend().call('loaded_entries')[ self.storage_key() ] = self
@@ -504,6 +505,7 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_override_reaches_godparents(self): self.assertEqual( self.base.call('get_path', [], {'q': 1}), os.path.realpath(self.base_path) )
         def test_save_stores_expressions_as_they_are(self):
             data = {'n': 5, 'double': ['@', 'py:operator.mul', [], {'a': ['@', 'get', 'n'], 'b': 2}]}; entry = Entry('calc', deepcopy(data)).save(os.path.join(self.root, 'calc')); self.assertEqual( (self.reload(os.path.join(self.root, 'calc')), entry['double']), (data, 10) )
+        def test_unnamed_named_by_save(self):       self.assertEqual( Entry(own_data={'x': 1}).save(os.path.join(self.root, 'named_by_key')).get_name(), 'named_by_key' )
         def test_backend_stores_itself(self):       self.assertIs( kernel().call('bypath', [os.path.join(KERNEL_PATH, 'filesystem_storage_backend')]).storage_backend(), FILESYSTEM_STORAGE_BACKEND )
         def test_override_loads_no_code(self):      self.assertEqual( (Entry(own_data={}, parent_objects=[kernel()], is_override=True).own_functions(), kernel().own_functions() is not False), (False, True) )
         def test_backends_inherit_bykey(self):      self.assertEqual( (FILESYSTEM_STORAGE_BACKEND.find_action('bykey') is BASE_STORAGE_BACKEND.own_functions().bykey, hasattr(FILESYSTEM_STORAGE_BACKEND.own_functions(), 'bykey')), (True, False) )
@@ -532,7 +534,7 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             direct = Entry(storage_backend=self.fs, storage_key=self.base_path).save(); self.assertIs( self.bypath(self.base_path), direct )
 
 
-    KNOWN_NAMES = { os.path.basename(KERNEL_PATH), 'core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial', 'filesystem_storage_backend', 'base_storage_backend' }
+    KNOWN_NAMES = { os.path.basename(KERNEL_PATH), 'core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial', 'filesystem_storage_backend', 'base_storage_backend', 'db_storage_collection', 'mongodb_collection', 'people_collection' }   # whatever work_collection and databases hold is left out
 
     class TestCoreCollection(unittest.TestCase):
 
@@ -542,7 +544,7 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             self.core_collection = kernel().call('core_collection')
 
         def test_found_by_path_and_named(self):     self.assertEqual( (self.core_collection.get_name(), '_contained_entries' in self.core_collection.own_data()), ('core_collection', True) )
-        def test_walk_order(self):                  self.assertEqual( [e.get_name() for e in self.core_collection.call('walk')], ['core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial'] )
+        def test_walk_order(self):                  self.assertEqual( [e.get_name() for e in self.core_collection.call('walk') if e.get_name() in KNOWN_NAMES], ['core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial', 'db_storage_collection', 'mongodb_collection', 'people_collection'] )
         def test_byname_direct(self):               self.assertEqual( (self.core_collection.call('byname', ['foo'])['greeting'], self.core_collection.call('byname', ['foo']).get_containing_collection() is self.core_collection.call('byname', ['examples_collection'])), ('hello from foo', True) )
         def test_byname_nested(self):               self.assertEqual( self.core_collection.call('byname', ['baz']).get_containing_collection().get_name(), 'bar_collection' )
         def test_byname_missing(self):              self.assertIsNone( self.core_collection.call('byname', ['missing']) )
@@ -567,7 +569,7 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_parent_is_core_collection(self): self.assertEqual( ([p.get_name() for p in self.kernel.parent_objects()], self.kernel['_parent_names']), (['core_collection'], ['core_collection']) )
         def test_kernel_is_root_collection(self):   self.assertIs( next(self.kernel.call('walk')), self.kernel )
         def test_core_collection(self):             self.assertEqual( (self.kernel.call('core_collection'), self.kernel.call('byname', ['core_collection'])), (FILESYSTEM_STORAGE_BACKEND.call('bykey', [os.path.join(KERNEL_PATH, 'core_collection')]),)*2 )
-        def test_kernel_walk(self):                 self.assertEqual( [e.get_name() for e in self.kernel.call('walk') if e.get_name() in KNOWN_NAMES], [os.path.basename(KERNEL_PATH), 'core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial', 'filesystem_storage_backend', 'base_storage_backend'] )   # whatever work_collection holds is left out
+        def test_kernel_walk(self):                 self.assertEqual( [e.get_name() for e in self.kernel.call('walk') if e.get_name() in KNOWN_NAMES], [os.path.basename(KERNEL_PATH), 'filesystem_storage_backend', 'base_storage_backend', 'core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial', 'db_storage_collection', 'mongodb_collection', 'people_collection'] )
         def test_byname(self):                      self.assertEqual( [self.kernel.call('byname', [n]).get_name() for n in ('core_collection', 'foo', 'baz')], ['core_collection', 'foo', 'baz'] )
         def test_byname_missing(self):              self.assertIsNone( self.kernel.call('byname', ['missing']) )
         def test_work_collection_listed_by_key(self): self.assertEqual( [e.storage_key() for e in self.kernel.call('walk')][1], FILESYSTEM_STORAGE_BACKEND.call('canonical_key', [FILESYSTEM_STORAGE_BACKEND.call('resolve_key', [KERNEL_PATH, self.kernel['work_collection_key']])]) )

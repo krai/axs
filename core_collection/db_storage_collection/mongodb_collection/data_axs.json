@@ -1,0 +1,11 @@
+{
+    "_parent_names": [ "base_storage_backend", "core_collection" ],
+    "godparent_keys": [ "mongodb_entry" ],
+
+    "uri": "mongodb://localhost:27017/",
+    "db_name": "axs_collections",
+    "collection_name": [ "@", "get_name" ],
+    "connect_timeout_ms": 500,
+
+    "contents_storage_backend": [ "@", "real_entry" ]
+}

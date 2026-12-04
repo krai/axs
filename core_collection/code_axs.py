@@ -7,11 +7,15 @@ The leading underscore keeps contents from being inherited: a collection's desce
 The kernel Entry is the root collection: its contents are the places where everything else is found.
 """
 
+from param_source import is_expression
+
 
 def walk(__entry__):
     """Yield the collection itself, then the Entries it contains, in order, walking into contained collections depth-first.
         Contained collections are recognised by _contained_entries in their own data, and walked by this very function,
-        without calling any action on them. Each Entry is found through the collection's storage backend, so it is the cached one;
+        without calling any action on them or looking anything up in them. Each Entry is found through the storage backend of the contents,
+        so it is the cached one: the collection's own, unless its contents are computed and it gives contents_storage_backend
+        (a MongoDB collection stores its documents itself);
         a listed Entry whose key holds nothing yet is yielded empty. The contents are looked up through the call,
         so a call can search a different list: byname foo --_contained_entries,=core_collection
 
@@ -19,8 +23,11 @@ def walk(__entry__):
             axs core_collection , walk
     """
     collection      = __entry__.real_entry()
-    storage_backend = collection.storage_backend()
-    yield collection
+    yield collection        # before anything is looked up in it: finding its parents by name may walk back to it
+    if contents_are_listed(collection):     # read from its own data only: a lookup here could need its parents, whose names walk to it again
+        storage_backend = collection.storage_backend()
+    else:                                   # computed contents (say, a MongoDB collection's documents) may be stored elsewhere
+        storage_backend = __entry__.get('contents_storage_backend') or collection.storage_backend()
 
     for relative_key in __entry__['_contained_entries']:
         contained_entry = storage_backend.call('bykey', [ storage_backend.call('resolve_key', [collection.storage_key(), relative_key]) ])
@@ -45,6 +52,12 @@ def byname(entry_name: str, __entry__):
     return None
 
 
+def contents_are_listed(collection):
+    """Return whether the collection lists its contents in its own data, rather than computing them with an expression.
+    """
+    return not is_expression( collection.own_data().get('_contained_entries') )
+
+
 def contains(entry_key, __real_entry__):
     """Return the element of _contained_entries that refers to the same key as entry_key (relative or absolute), or None.
     """
@@ -56,9 +69,9 @@ def contains(entry_key, __real_entry__):
 
 def add_contained(entry_key, __real_entry__):
     """Add entry_key (relative to the collection, or absolute) to the end of _contained_entries, unless it is already listed,
-        and save the collection. Returns the collection.
+        and save the collection. Contents that are computed (say, a MongoDB collection's documents) are left alone. Returns the collection.
     """
-    if contains(entry_key, __real_entry__) is None:
+    if contents_are_listed(__real_entry__) and contains(entry_key, __real_entry__) is None:
         __real_entry__.plant('_contained_entries+', [ entry_key ]).save()
     return __real_entry__
 
@@ -67,7 +80,7 @@ def remove_contained(entry_key, __real_entry__):
     """Remove the element of _contained_entries that refers to the same key as entry_key, if any, and save the collection.
         Nothing on disk is removed but the listing. Returns the collection.
     """
-    listed = contains(entry_key, __real_entry__)
+    listed = contains(entry_key, __real_entry__) if contents_are_listed(__real_entry__) else None
     if listed is not None:
         __real_entry__['_contained_entries'] = [ key for key in __real_entry__.own_data()['_contained_entries'] if key!=listed ]
         __real_entry__.save()
