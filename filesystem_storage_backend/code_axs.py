@@ -42,14 +42,30 @@ def resolve_key(storage_key, relative_path):
     return os.path.join(storage_key, os.path.expanduser(relative_path))     # an absolute path (or ~/...) stands for itself
 
 
+def dict_of_unique_keys(pairs):
+    """Make a dictionary of the (key, value) pairs of a JSON object, raising ValueError if a key appears twice (see json.load()).
+    """
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"the key '{key}' appears twice in one JSON object, as {result[key]!r} and as {value!r}")
+        result[key] = value
+    return result
+
+
 def load_data(storage_key, data_file_name):
     """Return the data stored under the key, or an empty dictionary if the Entry's directory has no data file.
+        Raises ValueError, naming the file, if any object in it has the same key twice: json.load() would quietly keep the last value,
+        hiding what is more likely a typo.
     """
     data_path = os.path.join(storage_key, data_file_name)
     if not os.path.exists(data_path):
         return {}
     with open(data_path) as data_file:
-        return json.load(data_file)
+        try:
+            return json.load(data_file, object_pairs_hook=dict_of_unique_keys)
+        except ValueError as error:
+            raise ValueError(f"{data_path}: {error}") from None
 
 
 def save_data(storage_key, own_data: 'Inert', data_file_name):     # the data is written as it is, expressions included
@@ -105,6 +121,10 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
 
         def test_home_in_keys(self):                self.assertEqual( (canonical_key('~/x'), resolve_key('/elsewhere', '~/x')), (os.path.realpath(os.path.expanduser('~/x')), os.path.expanduser('~/x')) )
         def test_round_trip(self):                  self.assertEqual( load_data(self.key, DATA), {'a': 1} )
+        def test_duplicate_keys_rejected(self):
+            with open(os.path.join(self.key, DATA), 'w') as data_file:
+                data_file.write('{"a": 1, "inner": {"b": 2, "b": 3}}')
+            self.assertRaisesRegex( ValueError, r"entry/test_data.json: the key 'b' appears twice in one JSON object, as 2 and as 3", load_data, self.key, DATA )
         def test_missing_data_is_empty(self):       self.assertEqual( load_data(self.root, DATA), {} )
         def test_missing_code_is_false(self):       self.assertIs( load_functions(self.root, CODE), False )
         def test_code_loaded(self):                 self.assertEqual( load_functions(self.key, CODE).double(21), 42 )

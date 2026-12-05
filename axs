@@ -76,6 +76,17 @@ def parse_delimited(delimiters, text):
     raise ValueError(f"Cannot understand the delimiters '{delimiters}'")
 
 
+def dict_of_unique_keys(pairs):
+    """Make a dictionary of the (key, value) pairs of a JSON object, raising ValueError if a key appears twice (see json.loads()).
+    """
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"JSON object has the key '{key}' twice, as {result[key]!r} and as {value!r}")
+        result[key] = value
+    return result
+
+
 def parse_call(tokens):
     """Parse the tokens of one call into [action_name, pos_params, named_params].
     """
@@ -89,7 +100,7 @@ def parse_call(tokens):
             name, value = None, to_num_or_not_to_num(token)
         elif re.match(r'^---((?:(?:\w+|@)(?:\.(?:\w+|@))*)?\+?)=(.*)$', token, re.DOTALL):         # a name is dot-separated words, '@' only as a whole segment
             matched = re.match(r'^---((?:(?:\w+|@)(?:\.(?:\w+|@))*)?\+?)=(.*)$', token, re.DOTALL)
-            name, value = matched.group(1), json.loads(matched.group(2))
+            name, value = matched.group(1), json.loads(matched.group(2), object_pairs_hook=dict_of_unique_keys)
         elif re.match(r'^--((?:(?:\w+|@)(?:\.(?:\w+|@))*)?\+?)([ ,;:/]{0,3})=(.*)$', token, re.DOTALL):
             matched = re.match(r'^--((?:(?:\w+|@)(?:\.(?:\w+|@))*)?\+?)([ ,;:/]{0,3})=(.*)$', token, re.DOTALL)
             name, value = matched.group(1), parse_delimited(matched.group(2), matched.group(3))
@@ -99,6 +110,9 @@ def parse_call(tokens):
         else:
             raise ValueError(f"Cannot understand the option '{token}'")
 
+        if name in named_params:            # within one call that is more likely a typo than a wish for the last value to win
+            hint = f" (to add several values at once, give a list: --{name},=first,second)" if name.endswith('+') else ''
+            raise ValueError(f"--{name} is given twice in the same call, as {named_params[name]!r} and as {value!r}{hint}")
         if name:
             named_params[name] = value
         else:

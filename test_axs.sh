@@ -113,6 +113,11 @@ assert 'axs byname factorial , get factorial --n=6' 720                         
 assert 'axs byname factorial , get bottomless 2>&1 | grep "^ValueError:"' "ValueError: [factorial] 'bottomless' needs its own value to be computed (a cycle)"
 assert_end recursion
 
+assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"
+assert 'axs noop --x+=1 --x+=2 2>&1 | grep "^ValueError:"' "ValueError: --x+ is given twice in the same call, as 1 and as 2 (to add several values at once, give a list: --x+,=first,second)"
+assert "axs noop ---arg='{\"a\": 1, \"a\": 2}' 2>&1 | grep '^ValueError:'" "ValueError: JSON object has the key 'a' twice, as 1 and as 2"
+assert 'axs noop --arg,::=x:1 --arg.y=2' "{'x': 1, 'y': 2}"                                    # different keys: replace, then edit
+assert 'axs noop --arg=1 , , noop --arg=2' 2                                     # different calls, different layers
 assert_raises 'axs no_such_action' 1
 assert_raises "axs 'not an action'" 1
 assert_raises 'axs noop ---arg=not_json' 1
