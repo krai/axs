@@ -1,6 +1,7 @@
 {
     "_contained_entries": [
         "examples_collection",
+        "shell_tools_collection",
         "db_storage_collection"
     ]
 }

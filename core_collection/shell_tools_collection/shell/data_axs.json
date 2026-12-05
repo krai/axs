@@ -1,0 +1,14 @@
+{
+    "shell_cmd": [ "@", "substitute", [ [ "@", "get", "shell_cmd_template" ] ] ],
+    "shell_cmd_template": "echo #{greeting}#, #{who}#",
+    "greeting": "Hello",
+    "who": "world",
+
+    "_presets": {
+        "capture":      { "capture_output": true },
+        "lines":        { "capture_output": true, "split_to_lines": true },
+        "quiet":        { "suppress_stderr": true },
+        "succeeded":    { "return_success": true },
+        "silent":       [ "capture", "quiet" ]
+    }
+}

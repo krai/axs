@@ -93,9 +93,12 @@ def parse_call(tokens):
     action_name = tokens[0]
     if not re.match(r'^(\w+|py:\w+(\.\w+)*)$', action_name):      # dots only in Python names, after py:
         raise ValueError(f"Cannot understand '{action_name}' as an action name")
-    pos_params, named_params = [], {}
+    pos_params, named_params, preset_names = [], {}, []
 
     for token in tokens[1:]:
+        if re.match(r'^\+[A-Za-z_]\w*$', token):     # +name is short for --_mix+=name (a genuine '+word' string needs '"+word"')
+            preset_names.append( token[1:] )
+            continue
         if not token.startswith('--'):
             name, value = None, to_num_or_not_to_num(token)
         elif re.match(r'^---((?:(?:\w+|@)(?:\.(?:\w+|@))*)?\+?)=(.*)$', token, re.DOTALL):         # a name is dot-separated words, '@' only as a whole segment
@@ -118,6 +121,10 @@ def parse_call(tokens):
         else:
             pos_params.append(value)
 
+    if preset_names:                    # all the +names of a call together: one more mention of _mix+, so not alongside --_mix+=...
+        if '_mix+' in named_params:
+            raise ValueError(f"--_mix+ is given twice in the same call, as {named_params['_mix+']!r} and as {preset_names!r} (by +name)")
+        named_params['_mix+'] = preset_names
     return [ action_name, pos_params, named_params ]
 
 

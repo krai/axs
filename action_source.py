@@ -277,6 +277,11 @@ class ActionSource(ParamSource):
             then the edit is planted into the copy (see ParamSource.plant()), in the order given, after the plain parameters.
             Such edits never match a function's parameters or reach its **kwargs: their effect reaches functions through the override.
             A named parameter given as an expression fires when anything during the call asks for it (see ParamSource).
+            Presets named in the call's _mix (a name or a list of names) are applied as layers between the call's own layer
+            and this object, so a later preset wins over an earlier one, and the call's parameters win over them all (see preset_layers()).
+            An Entry's own _mix holds its default presets: a call made on the Entry itself applies them unless it gives _mix,
+            and an edit such as _mix+ adds to them; a call made on an override (a nested call) applies only the presets it names.
+            On the command line +name is short for --_mix+=name. _mix is never handed to a function's **kwargs.
             Returns whatever the action returns. The call itself changes neither this object nor its parents.
 
             Usage examples:
@@ -284,24 +289,74 @@ class ActionSource(ParamSource):
                 axs noop --arg.colour.green=255                                          # => {'colour': {'green': 255}}
                 axs dig greek.2 --greek,=alpha,beta --greek+=gamma                       # => gamma
                 axs byname foo , get greeting --greeting+=_and_more                      # => hello from foo_and_more
+                axs byname shell , run 'echo hello' +capture                             # => hello
         """
         pos_params      = pos_params or []
         named_params    = named_params or {}
         plain_params    = { key: value for key, value in named_params.items() if not is_edit_key(key) }
         override_data   = dict(plain_params)
+        plain_params.pop('_mix', None)
+        edited_layer    = ParamSource(own_data=override_data)       # plants straight into override_data
 
-        edits = [ (key, value) for key, value in named_params.items() if is_edit_key(key) ]
-        if edits:
-            edited_layer = ParamSource(own_data=override_data)      # plants straight into override_data
+        def apply_edits(edits, beneath):
             for key_path, value in edits:
                 top_name = split_key_path(key_path)[0].rstrip('+')
-                if top_name not in override_data and self.provider_of(top_name) is not None and self._stored_value(top_name) is not None:
-                    override_data[top_name] = deepcopy( self._stored_value(top_name) )     # copy-on-write of the stored form: never edit what lies beneath
+                if top_name not in override_data and beneath.provider_of(top_name) is not None and beneath._stored_value(top_name) is not None:
+                    override_data[top_name] = deepcopy( beneath._stored_value(top_name) )  # copy-on-write of the stored form: never edit what lies beneath
+                if top_name=='_mix' and type(override_data.get('_mix'))==str:
+                    override_data['_mix'] = [ override_data['_mix'] ]                   # a single name, so that more can be added
                 edited_layer.plant(key_path, value)
 
-        call_override   = type(self)(own_data=override_data, parent_objects=[self], is_override=True)
+        edits = [ (key, value) for key, value in named_params.items() if is_edit_key(key) ]
+        is_mix_edit = lambda edit: split_key_path(edit[0])[0].rstrip('+')=='_mix'
+        apply_edits( [ edit for edit in edits if is_mix_edit(edit) ], self )          # so --_mix+=name adds to the defaults
+        if '_mix' in override_data:
+            preset_names = override_data['_mix']
+        else:
+            preset_names = None if self.is_override() else self.get('_mix')
+        base = self
+        for preset_data in self.preset_layers(preset_names):
+            base = type(self)(own_data=preset_data, parent_objects=[base], is_override=True)
+        apply_edits( [ edit for edit in edits if not is_mix_edit(edit) ], base )      # other edits start from what the presets give
+
+        call_override   = type(self)(own_data=override_data, parent_objects=[base], is_override=True)
         action_object   = call_override.find_action(action_name)
         return feed( *prep(action_object, pos_params, plain_params, call_override) )
+
+
+    def preset_layers(self, preset_names):
+        """Return the data of the named presets (a name or a list of names), in the order given, as fresh copies ready to become layers.
+            A preset is defined under its name in the _presets dictionary of this object or of any of its ancestors, the first definition
+            found in the hierarchy winning (see hierarchy_generator()), so a child can add presets and redefine some of its parents' ones.
+            A definition is either a dictionary of parameters, or a list of names of other presets, which stands for them all, in that order.
+            Expressions in presets are copied unfired: they fire later, on the call that asks for them.
+            Raises ValueError for an unknown preset (listing the known ones) and for a combination that includes itself.
+        """
+        def expanded(names, expanding):
+            layers = []
+            for name in ( [names] if type(names)==str else names or [] ):
+                definitions = [ ancestor.own_data()['_presets'] for ancestor in unique_hierarchy(self)
+                                if type(ancestor.own_data().get('_presets'))==dict and name in ancestor.own_data()['_presets'] ]
+                if not definitions:
+                    raise ValueError(f"[{self.get_name()}] has no preset '{name}', the known ones are: {self.preset_names()}")
+                if name in expanding:
+                    raise ValueError(f"[{self.get_name()}] preset '{name}' includes itself")
+                definition = definitions[0][name]
+                layers += expanded(definition, expanding + [name]) if type(definition)==list else [ deepcopy(definition) ]
+            return layers
+        return expanded(preset_names, [])
+
+
+    def preset_names(self):
+        """Return the names of the presets this object knows, its own first, then its ancestors' (see preset_layers()).
+
+            Usage examples:
+                axs byname shell , preset_names                                          # => ['capture', 'lines', 'quiet', 'succeeded', 'silent']
+        """
+        names = []
+        for ancestor in unique_hierarchy(self):
+            names += [ name for name in (ancestor.own_data().get('_presets') or {}) if name not in names ]
+        return names
 
 
     def help(self, action_name: str = None) -> str:
@@ -710,6 +765,42 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             self.start.execute([ ['add3', [], {'a': 7}], [], ['get', 'peer'], ['add3', [], {'c': 1}] ]); self.assertEqual( (self.start.own_data(), self.child.own_data(), self.peer.own_data()), ({'peer': self.peer, 'words': 'alpha-beta-gamma'}, {'b': 20}, {'a': 100, 'b': 200}) )
 
         def test_methods_see_call_params(self):     self.assertEqual( self.child.call('get', ['xyz'], {'xyz': 123}), 123 )
+        def presets_family(self):
+            tool = ActionSource('tool', { 'a': 1, 'b': 2, 'c': 3, '_presets': { 'big_a': {'a': 100}, 'big_b': {'b': 200}, 'other_a': {'a': 7},
+                                                                              'both': ['big_a', 'big_b'], 'loop': ['loop'],
+                                                                              'computed': {'c': ['@', 'get', ['b']]} } }, [self.base])
+            kid  = ActionSource('kid', { '_mix': ['big_a'], '_presets': { 'big_b': {'b': 9} } }, [tool])
+            return tool, kid
+        def test_preset_applied(self):              self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix': ['big_a']}), 105 )
+        def test_preset_name_alone(self):           self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix': 'big_a'}), 105 )
+        def test_later_preset_wins(self):           self.assertEqual( [self.presets_family()[0].call('get', ['a'], {'_mix': names}) for names in (['big_a', 'other_a'], ['other_a', 'big_a'])], [7, 100] )
+        def test_call_params_beat_presets(self):    self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix': ['big_a'], 'a': 0}), 5 )
+        def test_preset_combination(self):          self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix': ['both']}), 303 )
+        def test_preset_expressions_fire_late(self): self.assertEqual( self.presets_family()[0].call('get', ['c'], {'_mix': ['computed', 'big_b']}), 200 )
+        def test_presets_defined_by_ancestors(self): self.assertEqual( self.presets_family()[1].call('add3', [], {'_mix': ['other_a']}), 12 )
+        def test_combination_sees_redefinitions(self): self.assertEqual( self.presets_family()[1].call('add3', [], {'_mix': ['both']}), 112 )   # kid's big_b
+        def test_own_definition_wins(self):         self.assertEqual( self.presets_family()[1].call('get', ['b'], {'_mix': ['big_b']}), 9 )
+        def test_default_presets(self):             self.assertEqual( self.presets_family()[1].call('get', ['a']), 100 )
+        def test_call_presets_replace_defaults(self): self.assertEqual( self.presets_family()[1].call('get', ['a'], {'_mix': []}), 1 )
+        def test_nested_calls_skip_defaults(self):  self.assertEqual( self.presets_family()[1].call('execute', [[ ['get', ['a']] ]]), 100 )
+        def test_nested_call_keeps_call_params(self): self.assertEqual( self.presets_family()[1].call('call', ['get', ['a']], {'a': 5}), 5 )   # defaults are not re-applied above them
+        def test_nested_call_on_override(self):     self.assertEqual( self.presets_family()[1].call('call', ['get', ['a']], {'q': 1}), 100 )   # the outer layer holds the defaults
+        def test_nested_call_own_presets(self):     self.assertEqual( self.presets_family()[1].call('call', ['get', ['a'], {'_mix': ['other_a']}]), 7 )
+        def test_mix_edit_adds_to_defaults(self):   self.assertEqual( self.presets_family()[1].call('add3', [], {'_mix+': ['big_b']}), 112 )      # big_a by default, kid's big_b added
+        def test_mix_edit_to_single_name(self):     self.assertEqual( self.presets_family()[0].call('get', ['_mix'], {'_mix': 'big_a', '_mix+': ['big_b']}), ['big_a', 'big_b'] )
+        def test_mix_edit_without_defaults(self):   self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix+': ['big_b']}), 204 )
+        def test_mix_edit_keeps_defaults_stored(self):
+            kid = self.presets_family()[1]
+            kid.call('get', ['a'], {'_mix+': ['other_a']})
+            self.assertEqual( kid.own_data()['_mix'], ['big_a'] )
+        def test_presets_change_nothing(self):
+            tool = self.presets_family()[0]
+            tool.call('add3', [], {'_mix': ['both']})
+            self.assertEqual( (tool['a'], tool['b'], tool.own_data()['_presets']['big_a']), (1, 2, {'a': 100}) )
+        def test_edits_start_from_presets(self):    self.assertEqual( self.presets_family()[0].call('get', ['a'], {'_mix': ['big_a'], 'a+': 1}), 101 )
+        def test_presets_never_reach_kwargs(self):  self.assertEqual( self.base.call('with_kwargs', [], {'_mix': [], 'w': 3}), (1, {'w': 3}) )
+        def test_unknown_preset(self):              self.assertRaisesRegex( ValueError, r"no preset 'nope', the known ones are: \['big_b', 'big_a', 'other_a', 'both', 'loop', 'computed'\]", self.presets_family()[1].call, 'get', ['a'], {'_mix': ['nope']} )
+        def test_preset_loop(self):                 self.assertRaisesRegex( ValueError, "includes itself", self.presets_family()[0].call, 'get', ['a'], {'_mix': ['loop']} )
         def test_own_data_is_the_calls(self):       self.assertEqual( (self.child.call('own_data', [], {'q': 1}), self.child.call('entry_data', [], {'q': 1})), ({'q': 1}, {'b': 20}) )
         def test_entry_parents_through_call(self):  self.assertEqual( (self.child.call('entry_parents', [], {'q': 1}), self.child.call('parent_objects', [], {'q': 1})[0] is self.child), ([self.base], True) )
         def test_identity_through_call(self):       self.assertEqual( ActionSource('plain', {'b': 1}).call('get_name', [], {'q': 1}), 'plain' )   # an object whose hierarchy does not redefine get_name

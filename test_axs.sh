@@ -113,6 +113,18 @@ assert 'axs byname factorial , get factorial --n=6' 720                         
 assert 'axs byname factorial , get bottomless 2>&1 | grep "^ValueError:"' "ValueError: [factorial] 'bottomless' needs its own value to be computed (a cycle)"
 assert_end recursion
 
+assert 'axs byname shell , noop --,=a +capture +quiet' "['a']"                                      # +name goes to _mix, never to the arguments
+assert 'axs byname shell , get _mix +capture +quiet' "['capture', 'quiet']"
+assert 'axs byname shell , get _mix --_mix=lines +quiet' "['lines', 'quiet']"
+assert 'axs byname shell , get _mix --_mix+,=capture,quiet' "['capture', 'quiet']"
+assert 'axs byname shell , get _mix +lines --_mix+=quiet 2>&1 | grep "^ValueError:"' "ValueError: --_mix+ is given twice in the same call, as 'quiet' and as ['lines'] (by +name)"
+assert "axs noop '\"+abc\"'" '+abc'                                                  # a genuine plus: as a JSON string, or as an option value
+assert 'axs noop --arg=+abc' '+abc'
+assert 'axs noop +5' 5
+assert 'axs byname shell , run +capture +lines --split_to_lines- , __len__' 12          # call parameters beat presets
+assert 'axs byname shell , run +nope 2>&1 | grep "^ValueError:"' "ValueError: [shell] has no preset 'nope', the known ones are: ['capture', 'lines', 'quiet', 'succeeded', 'silent']"
+assert_end presets
+
 assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"
 assert 'axs noop --x+=1 --x+=2 2>&1 | grep "^ValueError:"' "ValueError: --x+ is given twice in the same call, as 1 and as 2 (to add several values at once, give a list: --x+,=first,second)"
 assert "axs noop ---arg='{\"a\": 1, \"a\": 2}' 2>&1 | grep '^ValueError:'" "ValueError: JSON object has the key 'a' twice, as 1 and as 2"
