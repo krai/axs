@@ -1,0 +1,18 @@
+{
+    "_parent_names": [ "shell" ],
+
+    "tool_path": "git",
+    "git_args": "status",
+    "shell_cmd_template": "#{tool_path}# #{git_args}#",
+
+    "_presets": {
+        "current_branch":   { "git_args": "branch --show-current", "capture_output": true },
+        "changed_files":    { "git_args": "status --porcelain", "capture_output": true, "split_to_lines": true },
+        "is_clean":         { "shell_cmd_template": "test -z \"$(#{tool_path}# status --porcelain)\"", "return_success": true },
+        "pull":             { "git_args": "pull" }
+    },
+
+    "current_branch":   [ "@", "run", [], { "_mix": [ "current_branch" ] } ],
+    "changed_files":    [ "@", "run", [], { "_mix": [ "changed_files" ] } ],
+    "is_clean":         [ "@", "run", [], { "_mix": [ "is_clean" ] } ]
+}

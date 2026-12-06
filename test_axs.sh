@@ -125,6 +125,21 @@ assert 'axs byname shell , run +capture +lines --split_to_lines- , __len__' 12  
 assert 'axs byname shell , run +nope 2>&1 | grep "^ValueError:"' "ValueError: [shell] has no preset 'nope', the known ones are: ['capture', 'lines', 'quiet', 'succeeded', 'silent']"
 assert_end presets
 
+REPO="$TEMP_DIR/my_repo"                                                         # a throwaway git repository that is also a git_repo Entry
+mkdir -p "$REPO" && echo '{"_parent_names": ["git_repo"]}' > "$REPO/data_axs.json"
+git -C "$REPO" init -q -b main && git -C "$REPO" add . && git -C "$REPO" -c user.name=axs -c user.email=axs@example.com commit -q -m first
+assert "axs bypath $REPO , get current_branch" main
+assert "axs bypath $REPO , get is_clean" True
+assert "axs bypath $REPO , get changed_files" '[]'
+assert "axs bypath $REPO , run --git_args='log --format=%s' +capture" first
+touch "$REPO/new_file"
+assert "axs bypath $REPO , get is_clean" False
+assert "axs bypath $REPO , get changed_files" "['?? new_file']"
+assert "axs byname git_tool , get current_branch --in_dir=$REPO" main               # git_tool works anywhere it is told to
+assert "axs byname git_tool , run --git_args=--version +capture , startswith 'git version'" True
+assert "axs byname git_tool , preset_names" "['current_branch', 'changed_files', 'is_clean', 'pull', 'capture', 'lines', 'quiet', 'succeeded', 'silent']"
+assert_end git_tools
+
 assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"
 assert 'axs noop --x+=1 --x+=2 2>&1 | grep "^ValueError:"' "ValueError: --x+ is given twice in the same call, as 1 and as 2 (to add several values at once, give a list: --x+,=first,second)"
 assert "axs noop ---arg='{\"a\": 1, \"a\": 2}' 2>&1 | grep '^ValueError:'" "ValueError: JSON object has the key 'a' twice, as 1 and as 2"

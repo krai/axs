@@ -1,0 +1,5 @@
+{
+    "_parent_names": [ "git_tool" ],
+
+    "in_dir": [ "@", "get_path" ]
+}

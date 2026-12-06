@@ -3,6 +3,8 @@
         "core_collection"
     ],
     "_contained_entries": [
-        "shell"
+        "shell",
+        "git_tool",
+        "git_repo"
     ]
 }
