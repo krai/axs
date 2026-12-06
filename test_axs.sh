@@ -137,7 +137,16 @@ assert "axs bypath $REPO , get is_clean" False
 assert "axs bypath $REPO , get changed_files" "['?? new_file']"
 assert "axs byname git_tool , get current_branch --in_dir=$REPO" main               # git_tool works anywhere it is told to
 assert "axs byname git_tool , run --git_args=--version +capture , startswith 'git version'" True
-assert "axs byname git_tool , preset_names" "['current_branch', 'changed_files', 'is_clean', 'pull', 'capture', 'lines', 'quiet', 'succeeded', 'silent']"
+assert "axs byname git_tool , preset_names" "['current_branch', 'changed_files', 'is_clean', 'pull', 'push', 'capture', 'lines', 'quiet', 'succeeded', 'silent']"
+BARE="$TEMP_DIR/bare_remote.git"                                                # +push into a throwaway bare repository
+git init -q --bare "$BARE" && git -C "$REPO" remote add origin "$BARE" && git -C "$REPO" push -q -u origin main 2>/dev/null
+git -C "$REPO" add . && git -C "$REPO" -c user.name=axs -c user.email=axs@example.com commit -q -m second
+assert "axs bypath $REPO , run +push +quiet +succeeded" True
+assert "git -C $BARE log -1 --format=%s main" second
+if git -C "$AXS_DIR" rev-parse --git-dir >/dev/null 2>&1; then                  # the kernel Entry is a git_repo: its directory is the axs checkout
+    assert 'axs get current_branch' "$(git -C "$AXS_DIR" branch --show-current)"
+    assert 'axs get in_dir' "$AXS_DIR"
+fi
 assert_end git_tools
 
 assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"

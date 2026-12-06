@@ -396,13 +396,18 @@ BASE_STORAGE_BACKEND = FILESYSTEM_STORAGE_BACKEND.parent_objects()[0]       # th
 
 def kernel():
     """Return the kernel Entry: the starting point for finding everything else, always the same cached object.
-        It is the root collection, and its parent, core_collection (which provides walk(), byname() and other collection code),
-        is found by its key, never by name, since names are resolved through the kernel Entry's walk, which is that code:
-        the kernel Entry's own core_collection() finds it, and it is attached the first time the kernel Entry is asked for.
+        It is the root collection, and its parents are found by their keys in its _parent_keys (relative to the kernel Entry), never by name,
+        since names are resolved through the kernel Entry's walk, which is the code of the first of them, core_collection
+        (providing walk(), byname() and other collection code). The second, git_repo, makes the kernel Entry a git repository's Entry,
+        so that, say, axs run +pull works on the axs checkout. Its own parents are found by name, but only when a lookup gets that far.
+        The parents are attached the first time the kernel Entry is asked for.
     """
     kernel_entry = FILESYSTEM_STORAGE_BACKEND.call('bykey', [KERNEL_PATH])
     if not kernel_entry.parent_objects():
-        kernel_entry.set_parent_objects([ kernel_entry.call('core_collection') ])
+        storage_backend = kernel_entry.storage_backend()
+        parents = [ storage_backend.call('bykey', [ storage_backend.call('resolve_key', [KERNEL_PATH, parent_key]) ]) for parent_key in kernel_entry['_parent_keys'] ]
+        kernel_entry.set_parent_objects(parents[:1])    # enough to find Entries by name, which checking the others for cycles needs
+        kernel_entry.set_parent_objects(parents)
     return kernel_entry
 
 
@@ -566,7 +571,7 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_one_kernel(self):                  self.assertIs( kernel(), self.kernel )
         def test_named_after_directory(self):       self.assertEqual( self.kernel.get_name(), os.path.basename(KERNEL_PATH) )
         def test_version(self):                     self.assertRegex( self.kernel.call('version'), r'^\d+\.\d+\.\d+$' )
-        def test_parent_is_core_collection(self): self.assertEqual( ([p.get_name() for p in self.kernel.parent_objects()], self.kernel['_parent_names']), (['core_collection'], ['core_collection']) )
+        def test_parents_by_key(self):              self.assertEqual( ([p.get_name() for p in self.kernel.parent_objects()], self.kernel['_parent_names']), (['core_collection', 'git_repo'], ['core_collection', 'git_repo']) )
         def test_kernel_is_root_collection(self):   self.assertIs( next(self.kernel.call('walk')), self.kernel )
         def test_core_collection(self):             self.assertEqual( (self.kernel.call('core_collection'), self.kernel.call('byname', ['core_collection'])), (FILESYSTEM_STORAGE_BACKEND.call('bykey', [os.path.join(KERNEL_PATH, 'core_collection')]),)*2 )
         def test_kernel_walk(self):                 self.assertEqual( [e.get_name() for e in self.kernel.call('walk') if e.get_name() in KNOWN_NAMES], [os.path.basename(KERNEL_PATH), 'filesystem_storage_backend', 'base_storage_backend', 'core_collection', 'examples_collection', 'foo', 'bar_collection', 'baz', 'pyramid', 'factorial', 'db_storage_collection', 'mongodb_collection', 'people_collection'] )
@@ -624,7 +629,7 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
 
         def test_child_loaded_alone_finds_parent(self): self.assertEqual( (self.baz['foo_only'], self.baz['greeting']), ('inherited from foo', 'hello from baz') )
         def test_resolved_parent_is_cached(self):   self.assertIs( self.baz.parent_objects()[0], self.foo )
-        def test_kernel_parent_stable(self):        self.assertEqual( [p.get_name() for p in self.kernel.parent_objects()], ['core_collection'] )
+        def test_kernel_parent_stable(self):        self.assertEqual( [p.get_name() for p in self.kernel.parent_objects()], ['core_collection', 'git_repo'] )
         def test_missing_parent_raises(self):       self.assertRaises( LookupError, Entry(own_data={'_parent_names': ['no_such_entry']}).parent_objects )
         def test_override_never_resolves(self):     self.assertEqual( Entry(own_data={'_parent_names': ['bar_collection']}, parent_objects=[self.baz], is_override=True)['foo_only'], 'inherited from foo' )
         def test_constructor_conflict(self):        self.assertRaises( ValueError, Entry, None, {'_parent_names': ['bar_collection']}, [self.foo] )

@@ -9,7 +9,8 @@
         "current_branch":   { "git_args": "branch --show-current", "capture_output": true },
         "changed_files":    { "git_args": "status --porcelain", "capture_output": true, "split_to_lines": true },
         "is_clean":         { "shell_cmd_template": "test -z \"$(#{tool_path}# status --porcelain)\"", "return_success": true },
-        "pull":             { "git_args": "pull" }
+        "pull":             { "git_args": "pull" },
+        "push":             { "git_args": "push" }
     },
 
     "current_branch":   [ "@", "run", [], { "_mix": [ "current_branch" ] } ],
