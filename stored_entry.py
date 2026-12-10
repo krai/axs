@@ -342,7 +342,8 @@ class Entry(ActionSource):
 
     @on_real_entry
     def remove(self):
-        """Remove this Entry from storage, and from the Entries its storage backend keeps (see base_storage_backend's loaded_entries()).
+        """Remove this Entry from storage, and from the Entries its storage backend keeps (see base_storage_backend's loaded_entries()),
+            and, if it belongs to a collection that lists its contents, from that list first, so that nothing listed is missing.
             The Entry stays usable in memory, as an Entry that is not stored.
             On an override, real_entry() is removed instead. Returns the Entry itself, so that calls can be chained.
 
@@ -353,6 +354,10 @@ class Entry(ActionSource):
             raise ValueError(f"[{self.get_name()}] an Entry that is not stored cannot be removed")
         self.own_data()                         # keep the in-memory Entry complete once its storage is gone
         self.own_functions()
+        collection = self.get_containing_collection()
+        if collection is not None:
+            collection.call('remove_contained', [ self.storage_key() ])
+            self.set_containing_collection(None)
         self.storage_backend().call('remove', [self.storage_key()])
         self.forget_storage_key()
         return self

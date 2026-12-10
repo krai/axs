@@ -189,6 +189,9 @@ assert 'ls "$AXS_WORK_COLLECTION" | grep -c greeting_for_Eve' 0
 assert "axs byname greeting_writer , write --who=Fay --newborn_entry_name.@.pos_params.0='greeting_from_#{who}#'" 'axs byname greeting_from_Fay'   # the template changed in place
 assert 'axs byname greeting_writer , write --who=Gus --newborn_entry_name=gus_greeting' 'axs byname gus_greeting'   # or the name given outright
 assert 'axs byname greeting_writer , dig newborn_entry_name.@.pos_params' "['greeting_for_#{who}#']"   # the producer's own stays as it was
+assert "axs fresh_entry ---own_data='{\"x\": 1}' , attach , save little , remove , get_containing_collection" None
+assert 'axs work_collection , contains little' None                              # removed from the list too, so no ghost is found
+assert 'axs byname little' None
 assert 'axs byname entry_creator , claim_newborn 2>&1 | grep "^ValueError:" | grep -o "a newborn.*"' "a newborn needs a name: give newborn_entry_name"
 assert_end entry_creator
 

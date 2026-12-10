@@ -55,9 +55,7 @@ def claim_newborn(newborn_entry_name, newborn_parent_names, newborn_param_names,
 
 
 def discard_newborn(newborn_entry):
-    """Remove a newborn whose product could not be made: from storage and from the work collection's list. Returns None.
+    """Remove a newborn whose product could not be made, from the work collection and from storage (see remove()). Returns None.
     """
-    collection, storage_key = newborn_entry.get_containing_collection(), newborn_entry.storage_key()
-    CLAIMED.pop( ( collection.storage_key(), newborn_entry.get_name() ), None )
+    CLAIMED.pop( ( newborn_entry.get_containing_collection().storage_key(), newborn_entry.get_name() ), None )
     newborn_entry.remove()
-    collection.call('remove_contained', [ storage_key ])
