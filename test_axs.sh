@@ -34,6 +34,7 @@ assert_end() {      # assert_end <name of the group of tests>
 
 TEMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEMP_DIR"' EXIT
+export AXS_WORK_COLLECTION="$TEMP_DIR/work_collection"      # tests that save or attach must never touch the user's own work collection
 
 
 assert 'axs version , count .' 2

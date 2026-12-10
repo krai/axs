@@ -1,5 +1,5 @@
 {
-    "__version__": "0.4.37",
+    "__version__": "0.4.38",
     "core_collection_key": "core_collection",
     "_parent_keys": [ [ "@", "get", "core_collection_key" ], "core_collection/shell_tools_collection/git_repo" ],
     "work_collection_key": [ "@", "py:os.environ.get", [ "AXS_WORK_COLLECTION", "~/work_collection" ] ],
