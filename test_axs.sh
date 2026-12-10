@@ -176,6 +176,22 @@ if git -C "$AXS_DIR" rev-parse --git-dir >/dev/null 2>&1; then
 fi
 assert_end frozen_layers
 
+assert 'axs byname greeting_writer , write --who=Alice' 'axs byname greeting_for_Alice'   # entry_creator: a producer makes a newborn
+assert 'axs byname greeting_for_Alice , entry_data' "{'greeting': 'Hello', 'who': 'Alice', 'file_name': ['greeting.txt']}"
+assert 'cat "$(axs byname greeting_for_Alice , get_path)"' 'Hello, Alice'            # the product, one level below the Entry's own files
+assert 'ls "$AXS_WORK_COLLECTION" | grep -c greeting_for_Alice' 1                    # made once, though asked for twice
+assert 'axs byname greeting_writer , write --who=Carol --newborn_parent_names,=foo , entry_data , get _parent_names' "['foo']"
+assert 'axs byname greeting_for_Carol , get greeting' Hello                         # copied, so its own value wins over foo's
+assert 'axs byname greeting_writer , write --who=Alice 2>&1 | grep "^FileExistsError:" | grep -o "already has.*"' "already has an Entry named 'greeting_for_Alice'"
+assert 'axs byname greeting_writer , write --who=Eve --shell_cmd_template=false 2>&1 | grep "^RuntimeError:" | grep -o "did not.*"' "did not succeed, so the Entry 'greeting_for_Eve' was removed"
+assert 'axs byname greeting_for_Eve' None
+assert 'ls "$AXS_WORK_COLLECTION" | grep -c greeting_for_Eve' 0
+assert "axs byname greeting_writer , write --who=Fay --newborn_entry_name.@.pos_params.0='greeting_from_#{who}#'" 'axs byname greeting_from_Fay'   # the template changed in place
+assert 'axs byname greeting_writer , write --who=Gus --newborn_entry_name=gus_greeting' 'axs byname gus_greeting'   # or the name given outright
+assert 'axs byname greeting_writer , dig newborn_entry_name.@.pos_params' "['greeting_for_#{who}#']"   # the producer's own stays as it was
+assert 'axs byname entry_creator , claim_newborn 2>&1 | grep "^ValueError:" | grep -o "a newborn.*"' "a newborn needs a name: give newborn_entry_name"
+assert_end entry_creator
+
 assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"
 assert 'axs noop --x+=1 --x+=2 2>&1 | grep "^ValueError:"' "ValueError: --x+ is given twice in the same call, as 1 and as 2 (to add several values at once, give a list: --x+,=first,second)"
 assert "axs noop ---arg='{\"a\": 1, \"a\": 2}' 2>&1 | grep '^ValueError:'" "ValueError: JSON object has the key 'a' twice, as 1 and as 2"

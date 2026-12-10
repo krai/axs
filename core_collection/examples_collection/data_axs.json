@@ -6,6 +6,7 @@
         "foo",
         "bar_collection",
         "pyramid",
-        "factorial"
+        "factorial",
+        "greeting_writer"
     ]
 }

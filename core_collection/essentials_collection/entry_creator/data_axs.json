@@ -1,0 +1,9 @@
+{
+    "newborn_entry_name":       null,
+    "newborn_parent_names":     [],
+    "newborn_param_names":      [],
+    "newborn_file_name":        null,
+
+    "newborn_entry":            [ "@", "claim_newborn" ],
+    "newborn_entry_path":       [ "@", "execute", [[ [ "get", "newborn_entry" ], [ "get_path" ] ]] ]
+}

@@ -1,0 +1,9 @@
+{
+    "_parent_names":            [ "shell", "entry_creator" ],
+
+    "newborn_entry_name":       [ "@", "substitute", [ "greeting_for_#{who}#" ] ],
+    "newborn_param_names":      [ "greeting", "who" ],
+    "newborn_file_name":        [ "greeting.txt" ],
+
+    "shell_cmd_template":       "echo #{greeting}#, #{who}# > '#{newborn_entry_path}#'"
+}
