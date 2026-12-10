@@ -3,7 +3,7 @@
 """axs04: the command line interface.
 
 Parses the command line into a pipeline of calls, executes it starting from the kernel Entry (see execute()),
-and prints the result, with every Entry shown as the command line that would load it again (see pickle_struct()).
+and prints the result: a string as it is, anything else as JSON, with every Entry as the expression that would load it again (see printable()).
 
     axs <action> [<argument>]* [, <action> [<argument>]*]*
 
@@ -152,10 +152,18 @@ def cli_parse(arglist):
     return pipeline
 
 
+def printable(result):
+    """Return the text the command line prints for a result (already pickled, see pickle_struct()): a string as it is, so that
+        the shell can use it (say, a path in "$(axs ... , get_path)"), and anything else as JSON, so that it can be pasted into data:
+        true, false and null, double quotes, and Entries as the expressions that load them. What JSON cannot hold is shown as its repr().
+    """
+    return result if type(result)==str else json.dumps(result, default=repr, ensure_ascii=False)
+
+
 def main():
     result = pickle_struct( kernel().execute( cli_parse(sys.argv[1:]) ) )
     try:
-        print( result )
+        print( printable(result) )
         sys.stdout.flush()
     except BrokenPipeError:     # the reader (say, head) stopped early: not an error worth a traceback
         os.dup2( os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno() )

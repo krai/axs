@@ -21,11 +21,11 @@ def run(shell_cmd, in_dir=None, env=None, capture_output=False, split_to_lines=F
             axs byname shell , run +capture                                          # => Hello, world
             axs byname shell , run --who=Alice +capture                              # => Hello, Alice
             axs byname shell , run --greeting=Bonjour --shell_cmd_template='echo #{greeting}#!' +capture # => Bonjour!
-            axs byname shell , run 'printf "a\nb"' +lines                            # => ['a', 'b']
+            axs byname shell , run 'printf "a\nb"' +lines                            # => ["a", "b"]
             axs byname shell , run true +lines                                       # => []
             axs byname shell , run 'echo $GREETING' --env,::=GREETING:hi +capture    # => hi
             axs byname shell , run 'pwd' --in_dir=/ +capture                         # => /
-            axs byname shell , run 'ls /no/such/dir' +quiet +succeeded               # => False
+            axs byname shell , run 'ls /no/such/dir' +quiet +succeeded               # => false
             axs byname shell , run 'echo out; echo err >&2' +silent                  # => out
     """
     if type(shell_cmd)==list:

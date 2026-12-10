@@ -9,7 +9,6 @@ import importlib.util
 import inspect
 import json
 import os
-import shlex
 import sys
 from types import SimpleNamespace
 
@@ -67,19 +66,19 @@ class Entry(ActionSource):
 
     @on_real_entry
     def pickle_one(self):
-        """Return the command line that would load this Entry again (used by pickle_struct()): byname if it was reached
-            through a collection, bypath if it is stored, otherwise fresh_entry with its data. Any part of it can be copied and reused.
+        """Return an expression that would load this Entry again (used by pickle_struct()), through call_on() so that it works
+            wherever it is stored: byname if it was reached through a collection, bypath if it is stored, otherwise fresh_entry
+            with its data (itself pickled, so Entries in it nest, and stay unloaded until read).
 
             Usage examples:
-                axs byname baz , pickle_one                                         # => axs byname baz
-                axs fresh_entry ---own_data='{"x": 1}' , pickle_one                 # => axs fresh_entry '---own_data={"x": 1}'
+                axs byname baz , pickle_one                                         # => ["@", "call_on", [null, "byname", ["baz"]]]
+                axs fresh_entry ---own_data='{"x": 1}' , pickle_one                 # => ["@", "call_on", [null, "fresh_entry", []], {"own_data": {"x": 1}}]
         """
         if self.storage_key() is not None:
             if self.get_containing_collection() is not None:
-                return f"axs byname {shlex.quote(self.get_name())}"
-            return f"axs bypath {shlex.quote(self.storage_key())}"
-        own_data = pickle_struct(self.own_data())
-        return "axs fresh_entry" + ( " " + shlex.quote("---own_data=" + json.dumps(own_data)) if own_data else "" )
+                return [ '@', 'call_on', [ None, 'byname', [ self.get_name() ] ] ]
+            return [ '@', 'call_on', [ None, 'bypath', [ self.storage_key() ] ] ]
+        return [ '@', 'call_on', [ None, 'fresh_entry', [] ], { 'own_data': pickle_struct(self.own_data()) } ]
 
 
     def kernel(self):
@@ -92,10 +91,11 @@ class Entry(ActionSource):
         return kernel()
 
 
-    def call_on(self, entry_name, action_name, pos_params=None, presets=None, **named_params):
+    def call_on(self, entry_name, action_name, pos_params: Inert = None, presets=None, **named_params: Inert):
         """Call an action on the Entry found by name (the kernel Entry if entry_name is None), with its positional parameters,
             the names of its presets, and the rest of the named parameters: one call on another Entry, written as one expression,
-            as a frozen layer's _reproduce is (see the kernel's frozen_layer()), its named parameters easy to change in place.
+            as a frozen layer's _reproduce and a pickled Entry are (see the kernel's frozen_layer() and pickle_one()), its named parameters
+            easy to change in place. The parameters are handed on as stored: the action itself decides which of them to compute.
             Raises LookupError if no Entry has that name.
 
             Usage examples:
@@ -133,7 +133,7 @@ class Entry(ActionSource):
         """Return the collection through which this Entry was reached, or None.
 
             Usage examples:
-                axs byname baz , get_containing_collection                               # => axs byname bar_collection
+                axs byname baz , get_containing_collection                               # => ["@", "call_on", [null, "byname", ["bar_collection"]]]
         """
         return self.containing_collection_object
 
@@ -348,7 +348,7 @@ class Entry(ActionSource):
             On an override, real_entry() is removed instead. Returns the Entry itself, so that calls can be chained.
 
             Usage examples:
-                axs fresh_entry goodbye , save , remove                                  # => axs fresh_entry
+                axs fresh_entry goodbye , save , remove                                  # => ["@", "call_on", [null, "fresh_entry", []], {"own_data": {}}]
         """
         if self.storage_key() is None:
             raise ValueError(f"[{self.get_name()}] an Entry that is not stored cannot be removed")
@@ -374,8 +374,9 @@ class Entry(ActionSource):
 
 
 def pickle_struct(input_structure):
-    """Return a copy of a data structure in which every Entry is replaced by the command line that would load it again (see Entry.pickle_one()),
-        and every generator by the list of what it yields, so that the result can be printed (as the command line does with results).
+    """Return a copy of a data structure in which every Entry is replaced by an expression that would load it again (see Entry.pickle_one()),
+        and every generator by the list of what it yields, so that the result can be stored as data, or printed as JSON (as the command line
+        does with results), and pasted into data as it is.
     """
     if inspect.isgenerator(input_structure):
         input_structure = list(input_structure)
@@ -628,8 +629,16 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_identity_through_call(self):       self.assertEqual( (self.kernel.call('byname', ['foo']).call('storage_key', [], {'q': 1}), self.kernel.call('byname', ['foo']).call('get_containing_collection') is self.kernel.call('byname', ['examples_collection'])), (os.path.join(self.kernel.storage_key(), 'core_collection', 'examples_collection', 'foo'), True) )
         def test_promote_and_save(self):
             temp_dir = tempfile.TemporaryDirectory(); self.addCleanup(temp_dir.cleanup); self.kernel.call('byname', ['foo']).call('promote', [], {'x': 1}).save(os.path.join(temp_dir.name, 'promoted')); self.assertEqual( Entry(storage_key=os.path.join(temp_dir.name, 'promoted')).own_data(), {'x': 1, '_parent_names': ['foo']} )
-        def test_pickle_struct(self):               self.assertEqual( pickle_struct([ self.kernel.call('byname', ['baz']), {'k': self.kernel}, (n for n in (1, 2)) ]), [ 'axs byname baz', {'k': 'axs bypath ' + shlex.quote(self.kernel.storage_key())}, [1, 2] ] )
-        def test_pickle_override_as_real_entry(self): self.assertEqual( Entry(own_data={'q': 1}, parent_objects=[self.kernel.call('byname', ['baz'])], is_override=True).pickle_one(), 'axs byname baz' )
+        def test_pickle_struct(self):               self.assertEqual( pickle_struct([ self.kernel.call('byname', ['baz']), {'k': self.kernel}, (n for n in (1, 2)) ]),
+                                                                      [ ['@', 'call_on', [None, 'byname', ['baz']]], {'k': ['@', 'call_on', [None, 'bypath', [self.kernel.storage_key()]]]}, [1, 2] ] )
+        def test_pickle_override_as_real_entry(self): self.assertEqual( Entry(own_data={'q': 1}, parent_objects=[self.kernel.call('byname', ['baz'])], is_override=True).pickle_one(), ['@', 'call_on', [None, 'byname', ['baz']]] )
+        def test_pickle_loads_anywhere(self):       # unpickled by any Entry, even one with no parents
+            baz = self.kernel.call('byname', ['baz'])
+            self.assertIs( Entry(own_data={ 'ref': baz.pickle_one() })['ref'], baz )
+        def test_pickle_of_fresh_entry_nests(self):
+            fresh = Entry(own_data={ 'x': 1, 'ref': self.kernel.call('byname', ['baz']) })
+            again = Entry(own_data={ 'copy': fresh.pickle_one() })['copy']
+            self.assertEqual( (again['x'], again.own_data()['ref'], again['ref'].get_name()), (1, ['@', 'call_on', [None, 'byname', ['baz']]], 'baz') )
         def test_pure_data_factorial(self):         self.assertEqual( [ self.kernel.call('byname', ['factorial']).call('get', ['factorial'], {'n': n}) for n in (0, 1, 5, 10) ], [1, 1, 120, 3628800] )
         def test_deliberate_bottomless_loop(self):  self.assertRaises( ValueError, self.kernel.call('byname', ['factorial']).call, 'get', ['bottomless'] )
         def test_kernel_from_any_entry(self):       self.assertIs( self.kernel.call('byname', ['baz']).call('kernel'), self.kernel )

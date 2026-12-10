@@ -9,6 +9,7 @@ import builtins
 import difflib
 import importlib
 import inspect
+import json
 import time
 import sys
 import textwrap
@@ -260,8 +261,8 @@ class ActionSource(ParamSource):
         """Return whether this object has the named action (see find_action()).
 
             Usage examples:
-                axs byname baz , can get                                                 # => True
-                axs can fly                                                              # => False
+                axs byname baz , can get                                                 # => true
+                axs can fly                                                              # => false
         """
         try:
             self.find_action(action_name)
@@ -287,7 +288,7 @@ class ActionSource(ParamSource):
 
             Usage examples:
                 axs byname baz , call get --,=greeting                                   # => hello from baz
-                axs noop --arg.colour.green=255                                          # => {'colour': {'green': 255}}
+                axs noop --arg.colour.green=255                                          # => {"colour": {"green": 255}}
                 axs dig greek.2 --greek,=alpha,beta --greek+=gamma                       # => gamma
                 axs byname foo , get greeting --greeting+=_and_more                      # => hello from foo_and_more
                 axs byname shell , run 'echo hello' +capture                             # => hello
@@ -352,7 +353,7 @@ class ActionSource(ParamSource):
         """Return the names of the presets this object knows, its own first, then its ancestors' (see preset_layers()).
 
             Usage examples:
-                axs byname shell , preset_names                                          # => ['capture', 'lines', 'quiet', 'succeeded', 'silent']
+                axs byname shell , preset_names                                          # => ["capture", "lines", "quiet", "succeeded", "silent"]
         """
         names = []
         for ancestor in unique_hierarchy(self):
@@ -519,7 +520,7 @@ class ActionSource(ParamSource):
                 axs noop greek.1 ,0 dig --greek,=alpha,beta                              # => beta
                 axs noop hello ,arg noop                                                 # => hello
                 axs byname foo , get greeting ,1 ,- plant copy , get copy                # => hello from foo
-                axs byname baz , get_name ,- ,0 noop                                     # => axs byname baz
+                axs byname baz , get_name ,- ,0 noop                                     # => ["@", "call_on", [null, "byname", ["baz"]]]
                 axs byname pyramid , get volume --height=9 ,= entry_data
                 axs byname pyramid , get volume --height=9 ,= save my_pyramid
         """
@@ -589,10 +590,10 @@ def is_edit_key(key):
 
 
 def printed_form(value):
-    """Return the text the command line prints for a value: an Entry as the command line that loads it (see Entry.pickle_one()),
-        anything else as Python's str() does (so True, None, 10 and "zip" print as True, None, 10 and zip).
+    """Return the name case() looks an outcome up by: what Python's str() makes of the value (so True, None, 10 and "zip"
+        become True, None, 10 and zip), and for an Entry the JSON of the expression that loads it (see Entry.pickle_one()).
     """
-    return value.pickle_one() if hasattr(value, 'pickle_one') and not isinstance(value, type) else str(value)
+    return json.dumps(value.pickle_one()) if hasattr(value, 'pickle_one') and not isinstance(value, type) else str(value)
 
 
 HELP_LABEL_WIDTH = 30

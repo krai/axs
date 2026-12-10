@@ -19,6 +19,7 @@ import socket
 import time
 
 from param_source import Inert     # the data of a new Entry is stored, not computed
+from stored_entry import pickle_struct
 
 
 def version(__version__) -> str:
@@ -96,13 +97,14 @@ def frozen_layer(layer: Inert, action_name, pos_params: Inert, result: Inert, lo
             _run_facts:     the facts of the run: the names of the request it read, its presets, fingerprints of the Entries it consulted
                             (a hash of their data and code; for the kernel Entry also its git commit and whether the checkout was clean),
                             where, when and how long.
-        A value that JSON cannot hold is kept as its repr().
+        An Entry is kept as the expression that loads it (see pickle_struct()), and any other value that JSON cannot hold as its repr().
 
         Usage examples:
-            axs byname pyramid , get volume --height=9 --attempt=42 ,= dig _run_facts.read   # => ['height']
+            axs byname pyramid , get volume --height=9 --attempt=42 ,= dig _run_facts.read   # => ["height"]
             axs byname pyramid , get volume --height=9 ,= get _reproduce                     # => 18.0
     """
     def kept(value):
+        value = pickle_struct(value)        # an Entry as the expression that loads it
         try:
             json.dumps(value)
             return value

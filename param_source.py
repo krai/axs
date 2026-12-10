@@ -222,8 +222,8 @@ class ParamSource:
         """Return the dictionary of this object's own data, by reference.
 
             Usage examples:
-                axs own_data --alpha=1 --beta=2                                          # => {'alpha': 1, 'beta': 2}
-                axs byname baz , own_data --xyz=1                                        # => {'xyz': 1}
+                axs own_data --alpha=1 --beta=2                                          # => {"alpha": 1, "beta": 2}
+                axs byname baz , own_data --xyz=1                                        # => {"xyz": 1}
         """
         return self.own_data_cache
 
@@ -233,7 +233,7 @@ class ParamSource:
         """Return the own data of the real object (see real_entry()), even when called on an override, by reference.
 
             Usage examples:
-                axs byname baz , entry_data                                              # => {'_parent_names': ['foo'], 'greeting': 'hello from baz'}
+                axs byname baz , entry_data                                              # => {"_parent_names": ["foo"], "greeting": "hello from baz"}
         """
         return self.own_data()
 
@@ -242,10 +242,10 @@ class ParamSource:
     def entry_parents(self):
         """Return the parent objects of the real object (see real_entry()), even when called on an override,
             whose own parent_objects() is just the object it covers. The command line prints each parent Entry
-            as the command line that would load it, but within a pipeline it is the Entry itself.
+            as the expression that would load it (see pickle_struct()), but within a pipeline it is the Entry itself.
 
             Usage examples:
-                axs byname baz , entry_parents                                           # => ['axs byname foo']
+                axs byname baz , entry_parents                                           # => [["@", "call_on", [null, "byname", ["foo"]]]]
                 axs byname baz , entry_parents , __getitem__ 0 , get greeting            # => hello from foo
         """
         return self.parent_objects()
@@ -257,7 +257,7 @@ class ParamSource:
             It can then be edited and saved like any other object. Called on an object that is not an override, it has no data of its own.
 
             Usage examples:
-                axs byname baz , promote --x=1 , entry_data                              # => {'x': 1, '_parent_names': ['baz']}
+                axs byname baz , promote --x=1 , entry_data                              # => {"x": 1, "_parent_names": ["baz"]}
                 axs byname baz , promote --x=1 , get foo_only                            # => inherited from foo
         """
         real_entry     = self.real_entry()
@@ -272,7 +272,7 @@ class ParamSource:
 
             Usage examples:
                 axs noop 42                                                              # => 42
-                axs noop --arg,=alpha,beta                                               # => ['alpha', 'beta']
+                axs noop --arg,=alpha,beta                                               # => ["alpha", "beta"]
         """
         return arg
 
@@ -328,7 +328,7 @@ class ParamSource:
         """Return the nearest object that is not an override: this object itself, unless it is an override.
 
             Usage examples:
-                axs byname baz , real_entry                                              # => axs byname baz
+                axs byname baz , real_entry                                              # => ["@", "call_on", [null, "byname", ["baz"]]]
         """
         for source_object in self.override_chain_generator():
             pass
@@ -525,9 +525,9 @@ class ParamSource:
 
             Usage examples:
                 axs dig greek.2 --greek,=alpha,beta,gamma                                # => gamma
-                axs dig greek.5 --greek,=alpha,beta --safe                               # => None
+                axs dig greek.5 --greek,=alpha,beta --safe                               # => null
                 axs byname pyramid , dig volume.@.action_name                            # => pyramid_volume
-                axs byname pyramid , dig base_area.@.named_params --base_area.@.named_params.a=5   # => {'a': 5}
+                axs byname pyramid , dig base_area.@.named_params --base_area.@.named_params.a=5   # => {"a": 5}
         """
         if vivify and self.is_override():
             return self.real_entry().dig(key_path, safe=safe, safe_value=safe_value, vivify=True, next_key=next_key)
@@ -582,7 +582,7 @@ class ParamSource:
 
             Usage examples:
                 axs fresh_entry , plant greeting Hello , get greeting                    # => Hello
-                axs fresh_entry , plant greek --,=alpha , plant greek+ beta , get greek  # => ['alpha', 'beta']
+                axs fresh_entry , plant greek --,=alpha , plant greek+ beta , get greek  # => ["alpha", "beta"]
         """
         if len(keypath_value_pairs) % 2:
             raise ValueError(f"[{self.get_name()}] plant() expects alternating key paths and values, got an odd number of arguments")
@@ -617,7 +617,7 @@ class ParamSource:
             On an override, the plucking is done in real_entry() instead. Returns the real object, so that calls can be chained.
 
             Usage examples:
-                axs fresh_entry ---own_data='{"a": 1, "b": 2}' , pluck a , entry_data    # => {'b': 2}
+                axs fresh_entry ---own_data='{"a": 1, "b": 2}' , pluck a , entry_data    # => {"b": 2}
         """
         for key_path in key_paths:
             key_path = split_key_path(key_path)

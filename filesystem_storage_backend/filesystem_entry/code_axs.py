@@ -19,8 +19,8 @@ def get_path(file_name=None, strict: bool = False, parent_recursion: bool = Fals
 
         Usage examples:
             axs byname foo , get_path
-            axs byname foo , get_path data_axs.json --strict , __len__ , __gt__ 0                           # => True
-            axs byname baz , get_path data_axs.json --parent_recursion , __eq__ "$(axs byname baz , get_path data_axs.json)"   # => True
+            axs byname foo , get_path data_axs.json --strict , __len__ , __gt__ 0                           # => true
+            axs byname baz , get_path data_axs.json --parent_recursion , __eq__ "$(axs byname baz , get_path data_axs.json)"   # => true
     """
     entry_path = __real_entry__.storage_key()
     if entry_path is None:

@@ -44,59 +44,61 @@ assert 'axs noop hello' hello
 assert 'axs noop "\"42\"" , zfill 4' 0042                 # stays a string: an int has no zfill()
 assert_end kernel_and_scalars
 
-assert 'axs noop --,=alpha,beta,3' "['alpha', 'beta', 3]"
-assert 'axs noop --:=alpha:beta' "['alpha', 'beta']"
-assert 'axs noop --\;=alpha\;beta' "['alpha', 'beta']"
-assert 'axs noop --/=alpha/beta' "['alpha', 'beta']"
-assert "axs noop '-- =alpha beta'" "['alpha', 'beta']"
+assert 'axs noop --,=alpha,beta,3' '["alpha", "beta", 3]'
+assert 'axs noop --:=alpha:beta' '["alpha", "beta"]'
+assert 'axs noop --\;=alpha\;beta' '["alpha", "beta"]'
+assert 'axs noop --/=alpha/beta' '["alpha", "beta"]'
+assert "axs noop '-- =alpha beta'" '["alpha", "beta"]'
 assert 'axs noop --,' '[]'
-assert 'axs noop --,:=x:10,y:20' "[['x', 10], ['y', 20]]"
-assert 'axs noop --,::=x:10,y:20' "{'x': 10, 'y': 20}"
-assert "axs noop ---='{\"a\": [1, null, true]}'" "{'a': [1, None, True]}"
+assert 'axs noop --,:=x:10,y:20' '[["x", 10], ["y", 20]]'
+assert 'axs noop --,::=x:10,y:20' '{"x": 10, "y": 20}'
+assert "axs noop ---='{\"a\": [1, null, true]}'" '{"a": [1, null, true]}'
 assert_end positional_data_types
 
 assert 'axs noop --arg=123' 123
 assert 'axs noop --arg=' ''
-assert 'axs noop --arg' True
-assert 'axs noop --arg+' True
-assert 'axs noop --arg-' False
-assert 'axs noop ---arg=null' None
+assert 'axs noop --arg' 'true'
+assert 'axs noop --arg+' 'true'
+assert 'axs noop --arg-' 'false'
+assert 'axs noop ---arg=null' 'null'
 assert 'axs noop --arg,' '[]'
-assert 'axs noop --arg,=a,b' "['a', 'b']"
-assert 'axs noop --arg,:=x:10,y:20' "[['x', 10], ['y', 20]]"
-assert 'axs noop --arg,::=x:10,y:20' "{'x': 10, 'y': 20}"
+assert 'axs noop --arg,=a,b' '["a", "b"]'
+assert 'axs noop --arg,:=x:10,y:20' '[["x", 10], ["y", 20]]'
+assert 'axs noop --arg,::=x:10,y:20' '{"x": 10, "y": 20}'
 assert_end named_data_types
 
-assert 'axs noop --arg.x.y=1' "{'x': {'y': 1}}"
-assert 'axs noop ---arg.x=null' "{'x': None}"
-assert 'axs noop --arg.x' "{'x': True}"
-assert 'axs noop --arg.x-' "{'x': False}"
-assert 'axs dig greek --greek,=alpha --greek+,=beta,gamma' "['alpha', 'beta', 'gamma']"
+assert 'axs noop --arg.x.y=1' '{"x": {"y": 1}}'
+assert 'axs noop ---arg.x=null' '{"x": null}'
+assert 'axs noop --arg.x' '{"x": true}'
+assert 'axs noop --arg.x-' '{"x": false}'
+assert 'axs dig greek --greek,=alpha --greek+,=beta,gamma' '["alpha", "beta", "gamma"]'
 assert 'axs dig greek.1 --greek,=alpha,beta --greek.1=BETA' 'BETA'
 assert 'axs byname foo , get greeting --greeting+=_and_more , , byname foo , get greeting' 'hello from foo'   # the Entry itself is untouched
 assert_end editing_named_arguments
 
 assert 'axs byname baz , get foo_only' 'inherited from foo'
 assert 'axs byname baz , get greeting' 'hello from baz'
-assert 'axs byname baz' 'axs byname baz'                     # an Entry is printed as the command line that loads it
-assert 'axs byname no_such_entry' None
+assert 'axs byname baz' '["@", "call_on", [null, "byname", ["baz"]]]'                     # an Entry is printed as the command line that loads it
+assert 'axs byname no_such_entry' 'null'
 assert 'axs byname baz , get greeting , , byname foo , get greeting' 'hello from foo'
 assert 'axs noop alpha-beta , split - ,- upper' 'ALPHA-BETA'
-assert 'axs byname foo , get greeting ,-' 'axs byname foo'
+assert 'axs byname foo , get greeting ,-' '["@", "call_on", [null, "byname", ["foo"]]]'
 assert 'axs noop 3 ,0 noop , __add__ 1' 4
 assert 'axs noop 3 ,arg noop , __add__ 1' 4
 assert_end pipelines_and_markers
 
 axs fresh_entry "$TEMP_DIR/hello" , plant message Hello , save >/dev/null
 assert "axs bypath $TEMP_DIR/hello , get message" Hello
-assert "axs fresh_entry ---own_data='{\"x\": 1}'" "axs fresh_entry '---own_data={\"x\": 1}'"
-assert "$(axs fresh_entry ---own_data='{"x": 1}') , get x" 1          # the printed command line works as it is
+assert "axs fresh_entry ---own_data='{\"x\": 1}'" '["@", "call_on", [null, "fresh_entry", []], {"own_data": {"x": 1}}]'
+assert 'axs fresh_entry ---own_data="{\"ref\": $(axs byname baz)}" , get ref , get greeting' 'hello from baz'   # a printed Entry pasted into data loads it
+assert 'axs fresh_entry ---own_data="{\"e\": $(axs fresh_entry ---own_data={\"x\":1})}" , get e , get x' 1     # an Entry never stored, too
+assert 'axs fresh_entry ---own_data="{\"ref\": $(axs byname baz)}"' '["@", "call_on", [null, "fresh_entry", []], {"own_data": {"ref": ["@", "call_on", [null, "byname", ["baz"]]]}}]'   # pickles nest, unloaded
 assert 'AXS_WORK_COLLECTION=/elsewhere/wc axs get work_collection_key' /elsewhere/wc
-assert "axs work_collection --work_collection_key=\"$TEMP_DIR/wc\" , entry_data" "{'_parent_names': ['core_collection'], '_contained_entries': []}"
+assert "axs work_collection --work_collection_key=\"$TEMP_DIR/wc\" , entry_data" '{"_parent_names": ["core_collection"], "_contained_entries": []}'
 assert "axs byname foo --work_collection_key=\"$TEMP_DIR/never\" , get_name ; test -e \"$TEMP_DIR/never\" || echo not created" "foo
 not created"
 assert "axs fresh_entry ---own_data='{\"greeting\": \"hi\"}' , attach --work_collection_key=\"$TEMP_DIR/wc2\" , save hello , , byname hello --work_collection_key=\"$TEMP_DIR/wc2\" , get greeting" hi
-assert "axs byname hello --work_collection_key=\"$TEMP_DIR/wc2\" , detach , , byname hello --work_collection_key=\"$TEMP_DIR/wc2\" ; test -d \"$TEMP_DIR/wc2/hello\" && echo kept" "None
+assert "axs byname hello --work_collection_key=\"$TEMP_DIR/wc2\" , detach , , byname hello --work_collection_key=\"$TEMP_DIR/wc2\" ; test -d \"$TEMP_DIR/wc2/hello\" && echo kept" "null
 kept"
 assert "AXS_WORK_COLLECTION=\"$TEMP_DIR/wc3\" axs work_collection , get_name ; AXS_WORK_COLLECTION=\"$TEMP_DIR/wc3\" axs byname foo , get greeting" "wc3
 hello from foo"         # an existing work collection, walked first, must not need lookups that walk to it again
@@ -114,10 +116,10 @@ assert 'axs byname factorial , get factorial --n=6' 720                         
 assert 'axs byname factorial , get bottomless 2>&1 | grep "^ValueError:"' "ValueError: [factorial] 'bottomless' needs its own value to be computed (a cycle)"
 assert_end recursion
 
-assert 'axs byname shell , noop --,=a +capture +quiet' "['a']"                                      # +name goes to _mix, never to the arguments
-assert 'axs byname shell , get _mix +capture +quiet' "['capture', 'quiet']"
-assert 'axs byname shell , get _mix --_mix=lines +quiet' "['lines', 'quiet']"
-assert 'axs byname shell , get _mix --_mix+,=capture,quiet' "['capture', 'quiet']"
+assert 'axs byname shell , noop --,=a +capture +quiet' '["a"]'                                      # +name goes to _mix, never to the arguments
+assert 'axs byname shell , get _mix +capture +quiet' '["capture", "quiet"]'
+assert 'axs byname shell , get _mix --_mix=lines +quiet' '["lines", "quiet"]'
+assert 'axs byname shell , get _mix --_mix+,=capture,quiet' '["capture", "quiet"]'
 assert 'axs byname shell , get _mix +lines --_mix+=quiet 2>&1 | grep "^ValueError:"' "ValueError: --_mix+ is given twice in the same call, as 'quiet' and as ['lines'] (by +name)"
 assert "axs noop '\"+abc\"'" '+abc'                                                  # a genuine plus: as a JSON string, or as an option value
 assert 'axs noop --arg=+abc' '+abc'
@@ -130,31 +132,31 @@ REPO="$TEMP_DIR/my_repo"                                                        
 mkdir -p "$REPO" && echo '{"_parent_names": ["git_repo"]}' > "$REPO/data_axs.json"
 git -C "$REPO" init -q -b main && git -C "$REPO" add . && git -C "$REPO" -c user.name=axs -c user.email=axs@example.com commit -q -m first
 assert "axs bypath $REPO , get current_branch" main
-assert "axs bypath $REPO , get is_clean" True
+assert "axs bypath $REPO , get is_clean" true
 assert "axs bypath $REPO , get changed_files" '[]'
 assert "axs bypath $REPO , run --git_args='log --format=%s' +capture" first
 touch "$REPO/new_file"
-assert "axs bypath $REPO , get is_clean" False
-assert "axs bypath $REPO , get changed_files" "['?? new_file']"
+assert "axs bypath $REPO , get is_clean" false
+assert "axs bypath $REPO , get changed_files" '["?? new_file"]'
 assert "axs byname git_tool , get current_branch --in_dir=$REPO" main               # git_tool works anywhere it is told to
-assert "axs byname git_tool , run --git_args=--version +capture , startswith 'git version'" True
-assert "axs byname git_tool , preset_names" "['current_branch', 'head_commit', 'changed_files', 'is_clean', 'pull', 'push', 'capture', 'lines', 'quiet', 'succeeded', 'silent']"
+assert "axs byname git_tool , run --git_args=--version +capture , startswith 'git version'" 'true'
+assert "axs byname git_tool , preset_names" '["current_branch", "head_commit", "changed_files", "is_clean", "pull", "push", "capture", "lines", "quiet", "succeeded", "silent"]'
 BARE="$TEMP_DIR/bare_remote.git"                                                # +push into a throwaway bare repository
 git init -q --bare "$BARE" && git -C "$REPO" remote add origin "$BARE" && git -C "$REPO" push -q -u origin main 2>/dev/null
 git -C "$REPO" add . && git -C "$REPO" -c user.name=axs -c user.email=axs@example.com commit -q -m second
-assert "axs bypath $REPO , run +push +quiet +succeeded" True
+assert "axs bypath $REPO , run +push +quiet +succeeded" true
 assert "git -C $BARE log -1 --format=%s main" second
 git -C "$BARE" symbolic-ref HEAD refs/heads/main                                 # so that clones check out main
-assert "axs byname git_tool , clone --url=$BARE --newborn_entry_name=my_clone +quiet" 'axs byname my_clone'   # a newborn of entry_creator
-assert 'axs byname my_clone , entry_data' "{'_parent_names': ['git_repo'], 'url': '$BARE', 'repo_name': 'bare_remote', 'file_name': ['cloned_bare_remote']}"
+assert "axs byname git_tool , clone --url=$BARE --newborn_entry_name=my_clone +quiet" '["@", "call_on", [null, "byname", ["my_clone"]]]'   # a newborn of entry_creator
+assert 'axs byname my_clone , entry_data' "{\"_parent_names\": [\"git_repo\"], \"url\": \"$BARE\", \"repo_name\": \"bare_remote\", \"file_name\": [\"cloned_bare_remote\"]}"
 assert 'axs byname my_clone , get current_branch' main
-assert 'axs byname my_clone , get is_clean' True                                  # the Entry's data_axs.json is outside the repository
+assert 'axs byname my_clone , get is_clean' 'true'                                  # the Entry's data_axs.json is outside the repository
 assert "axs byname my_clone , run --git_args='log -1 --format=%s' +capture" second
 assert "axs byname my_clone , get in_dir" "$AXS_WORK_COLLECTION/my_clone/cloned_bare_remote"
-assert "axs byname git_tool , clone --url=$BARE +quiet" 'axs byname bare_remote'  # named after the repository by default
+assert "axs byname git_tool , clone --url=$BARE +quiet" '["@", "call_on", [null, "byname", ["bare_remote"]]]'  # named after the repository by default
 assert "axs byname git_tool , clone --url=$BARE --newborn_entry_name=my_clone 2>&1 | grep '^FileExistsError:' | grep -o 'already has.*'" "already has an Entry named 'my_clone'"
 assert "axs byname git_tool , clone --url=$TEMP_DIR/no_such_repo.git +quiet 2>&1 | grep '^RuntimeError:' | grep -o 'could not.*'" "could not clone $TEMP_DIR/no_such_repo.git, so the Entry 'no_such_repo' was removed"
-assert 'axs byname no_such_repo' None
+assert 'axs byname no_such_repo' 'null'
 assert 'ls "$AXS_WORK_COLLECTION" | grep -c no_such_repo' 0
 if git -C "$AXS_DIR" rev-parse --git-dir >/dev/null 2>&1; then                  # the kernel Entry is a git_repo: its directory is the axs checkout
     assert 'axs get current_branch' "$(git -C "$AXS_DIR" branch --show-current)"
@@ -164,22 +166,22 @@ assert_end git_tools
 
 assert 'axs byname pyramid , get volume --height=9 ,= get base_area' 6.0                 # values computed on the way are kept
 assert 'axs byname pyramid , get volume ,= , dig _run_facts.read' '[]'                # nothing read from an empty request
-assert 'axs byname factorial , get factorial --n=6 ,= dig _run_facts.read' "['n']"
+assert 'axs byname factorial , get factorial --n=6 ,= dig _run_facts.read' '["n"]'
 assert 'axs byname shell , run --who=Alice +capture ,= get run' 'Hello, Alice'
-assert 'axs byname shell , run --who=Alice +capture ,= dig _run_facts.presets' "['capture']"
-assert 'axs byname shell , run --who=Alice +capture ,= get _mix' None                  # presets are not the frozen Entry's defaults
+assert 'axs byname shell , run --who=Alice +capture ,= dig _run_facts.presets' '["capture"]'
+assert 'axs byname shell , run --who=Alice +capture ,= get _mix' 'null'                  # presets are not the frozen Entry's defaults
 assert 'axs byname pyramid , py:operator.mul --b=10 ,= get result' 30
-assert 'axs byname pyramid , get volume --height=9 --attempt=42 ,= attach , save pyr9' 'axs byname pyr9'
+assert 'axs byname pyramid , get volume --height=9 --attempt=42 ,= attach , save pyr9' '["@", "call_on", [null, "byname", ["pyr9"]]]'
 assert 'axs byname pyr9 , get volume' 18.0
 assert 'axs byname pyr9 , get attempt' 42
-assert 'axs byname pyr9 , dig _reproduce.@' "['@', 'call_on', ['pyramid', 'get', ['volume']], {'height': 9, 'attempt': 42}]"
+assert 'axs byname pyr9 , dig _reproduce.@' '["@", "call_on", ["pyramid", "get", ["volume"]], {"height": 9, "attempt": 42}]'
 assert 'axs byname pyr9 , get _reproduce --_reproduce.@.named_params.height=10' 20.0   # reproduced, steered
 assert 'axs byname shell , run --who=Alice +capture ,= get _reproduce --_reproduce.@.named_params.who=Bob' 'Hello, Bob'   # presets come along
-assert 'axs get current_branch ,= dig _reproduce.@.pos_params' "[None, 'get', ['current_branch']]"   # None: the kernel Entry, whatever its name
+assert 'axs get current_branch ,= dig _reproduce.@.pos_params' '[null, "get", ["current_branch"]]'   # None: the kernel Entry, whatever its name
 assert "axs fresh_entry ---own_data='{\"x\": 2}' , get x ,= dig _reproduce.@.action_name" execute   # no name to find it by: the whole pipeline
 assert "axs byname pyramid , get volume ,= save $TEMP_DIR/pyr_default , get_path" "$TEMP_DIR/pyr_default"
 assert "axs bypath $TEMP_DIR/pyr_default , get volume" 12.0
-assert 'axs byname pyramid , get volume ,= dig _run_facts.environment , __contains__ pyramid' True
+assert 'axs byname pyramid , get volume ,= dig _run_facts.environment , __contains__ pyramid' 'true'
 assert 'axs noop 5 , __round__ ,= 2>&1 | grep "^ValueError:" | grep -o "only a step called on an Entry.*"' "only a step called on an Entry has a layer to freeze, not one called on 5"
 assert "axs execute ---='[\"=\"]' 2>&1 | grep ^ValueError: | grep -o \"'=' (a frozen layer).*\"" "'=' (a frozen layer) can only follow a call: ['=']"
 if git -C "$AXS_DIR" rev-parse --git-dir >/dev/null 2>&1; then
@@ -188,29 +190,29 @@ if git -C "$AXS_DIR" rev-parse --git-dir >/dev/null 2>&1; then
 fi
 assert_end frozen_layers
 
-assert 'axs byname greeting_writer , write --who=Alice' 'axs byname greeting_for_Alice'   # entry_creator: a producer makes a newborn
-assert 'axs byname greeting_for_Alice , entry_data' "{'greeting': 'Hello', 'who': 'Alice', 'file_name': ['greeting.txt']}"
+assert 'axs byname greeting_writer , write --who=Alice' '["@", "call_on", [null, "byname", ["greeting_for_Alice"]]]'   # entry_creator: a producer makes a newborn
+assert 'axs byname greeting_for_Alice , entry_data' '{"greeting": "Hello", "who": "Alice", "file_name": ["greeting.txt"]}'
 assert 'cat "$(axs byname greeting_for_Alice , get_path)"' 'Hello, Alice'            # the product, one level below the Entry's own files
 assert 'ls "$AXS_WORK_COLLECTION" | grep -c greeting_for_Alice' 1                    # made once, though asked for twice
-assert 'axs byname greeting_writer , write --who=Carol --newborn_parent_names,=foo , entry_data , get _parent_names' "['foo']"
+assert 'axs byname greeting_writer , write --who=Carol --newborn_parent_names,=foo , entry_data , get _parent_names' '["foo"]'
 assert 'axs byname greeting_for_Carol , get greeting' Hello                         # copied, so its own value wins over foo's
 assert 'axs byname greeting_writer , write --who=Alice 2>&1 | grep "^FileExistsError:" | grep -o "already has.*"' "already has an Entry named 'greeting_for_Alice'"
 assert 'axs byname greeting_writer , write --who=Eve --shell_cmd_template=false 2>&1 | grep "^RuntimeError:" | grep -o "did not.*"' "did not succeed, so the Entry 'greeting_for_Eve' was removed"
-assert 'axs byname greeting_for_Eve' None
+assert 'axs byname greeting_for_Eve' 'null'
 assert 'ls "$AXS_WORK_COLLECTION" | grep -c greeting_for_Eve' 0
-assert "axs byname greeting_writer , write --who=Fay --newborn_entry_name.@.pos_params.0='greeting_from_#{who}#'" 'axs byname greeting_from_Fay'   # the template changed in place
-assert 'axs byname greeting_writer , write --who=Gus --newborn_entry_name=gus_greeting' 'axs byname gus_greeting'   # or the name given outright
-assert 'axs byname greeting_writer , dig newborn_entry_name.@.pos_params' "['greeting_for_#{who}#']"   # the producer's own stays as it was
-assert "axs fresh_entry ---own_data='{\"x\": 1}' , attach , save little , remove , get_containing_collection" None
-assert 'axs work_collection , contains little' None                              # removed from the list too, so no ghost is found
-assert 'axs byname little' None
+assert "axs byname greeting_writer , write --who=Fay --newborn_entry_name.@.pos_params.0='greeting_from_#{who}#'" '["@", "call_on", [null, "byname", ["greeting_from_Fay"]]]'   # the template changed in place
+assert 'axs byname greeting_writer , write --who=Gus --newborn_entry_name=gus_greeting' '["@", "call_on", [null, "byname", ["gus_greeting"]]]'   # or the name given outright
+assert 'axs byname greeting_writer , dig newborn_entry_name.@.pos_params' '["greeting_for_#{who}#"]'   # the producer's own stays as it was
+assert "axs fresh_entry ---own_data='{\"x\": 1}' , attach , save little , remove , get_containing_collection" 'null'
+assert 'axs work_collection , contains little' 'null'                              # removed from the list too, so no ghost is found
+assert 'axs byname little' 'null'
 assert 'axs byname entry_creator , claim_newborn 2>&1 | grep "^ValueError:" | grep -o "a newborn.*"' "a newborn needs a name: give newborn_entry_name"
 assert_end entry_creator
 
 assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"
 assert 'axs noop --x+=1 --x+=2 2>&1 | grep "^ValueError:"' "ValueError: --x+ is given twice in the same call, as 1 and as 2 (to add several values at once, give a list: --x+,=first,second)"
 assert "axs noop ---arg='{\"a\": 1, \"a\": 2}' 2>&1 | grep '^ValueError:'" "ValueError: JSON object has the key 'a' twice, as 1 and as 2"
-assert 'axs noop --arg,::=x:1 --arg.y=2' "{'x': 1, 'y': 2}"                                    # different keys: replace, then edit
+assert 'axs noop --arg,::=x:1 --arg.y=2' '{"x": 1, "y": 2}'                                    # different keys: replace, then edit
 assert 'axs noop --arg=1 , , noop --arg=2' 2                                     # different calls, different layers
 assert_raises 'axs no_such_action' 1
 assert_raises "axs 'not an action'" 1

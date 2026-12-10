@@ -44,7 +44,7 @@ def byname(entry_name: str, __entry__):
 
         Usage examples:
             axs byname baz , get greeting                                            # => hello from baz
-            axs byname no_such_entry                                                 # => None
+            axs byname no_such_entry                                                 # => null
     """
     for candidate_entry in __entry__.call('walk'):
         if candidate_entry.get_name()==entry_name:
