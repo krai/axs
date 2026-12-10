@@ -137,7 +137,7 @@ assert "axs bypath $REPO , get is_clean" False
 assert "axs bypath $REPO , get changed_files" "['?? new_file']"
 assert "axs byname git_tool , get current_branch --in_dir=$REPO" main               # git_tool works anywhere it is told to
 assert "axs byname git_tool , run --git_args=--version +capture , startswith 'git version'" True
-assert "axs byname git_tool , preset_names" "['current_branch', 'changed_files', 'is_clean', 'pull', 'push', 'capture', 'lines', 'quiet', 'succeeded', 'silent']"
+assert "axs byname git_tool , preset_names" "['current_branch', 'head_commit', 'changed_files', 'is_clean', 'pull', 'push', 'capture', 'lines', 'quiet', 'succeeded', 'silent']"
 BARE="$TEMP_DIR/bare_remote.git"                                                # +push into a throwaway bare repository
 git init -q --bare "$BARE" && git -C "$REPO" remote add origin "$BARE" && git -C "$REPO" push -q -u origin main 2>/dev/null
 git -C "$REPO" add . && git -C "$REPO" -c user.name=axs -c user.email=axs@example.com commit -q -m second
@@ -148,6 +148,32 @@ if git -C "$AXS_DIR" rev-parse --git-dir >/dev/null 2>&1; then                  
     assert 'axs get in_dir' "$AXS_DIR"
 fi
 assert_end git_tools
+
+assert 'axs byname pyramid , get volume --height=9 ,= get base_area' 6.0                 # values computed on the way are kept
+assert 'axs byname pyramid , get volume ,= , dig _run_facts.read' '[]'                # nothing read from an empty request
+assert 'axs byname factorial , get factorial --n=6 ,= dig _run_facts.read' "['n']"
+assert 'axs byname shell , run --who=Alice +capture ,= get run' 'Hello, Alice'
+assert 'axs byname shell , run --who=Alice +capture ,= dig _run_facts.presets' "['capture']"
+assert 'axs byname shell , run --who=Alice +capture ,= get _mix' None                  # presets are not the frozen Entry's defaults
+assert 'axs byname pyramid , py:operator.mul --b=10 ,= get result' 30
+assert 'axs byname pyramid , get volume --height=9 --attempt=42 ,= attach , save pyr9' 'axs byname pyr9'
+assert 'axs byname pyr9 , get volume' 18.0
+assert 'axs byname pyr9 , get attempt' 42
+assert 'axs byname pyr9 , dig _reproduce.@' "['@', 'call_on', ['pyramid', 'get', ['volume']], {'height': 9, 'attempt': 42}]"
+assert 'axs byname pyr9 , get _reproduce --_reproduce.@.named_params.height=10' 20.0   # reproduced, steered
+assert 'axs byname shell , run --who=Alice +capture ,= get _reproduce --_reproduce.@.named_params.who=Bob' 'Hello, Bob'   # presets come along
+assert 'axs get current_branch ,= dig _reproduce.@.pos_params' "[None, 'get', ['current_branch']]"   # None: the kernel Entry, whatever its name
+assert "axs fresh_entry ---own_data='{\"x\": 2}' , get x ,= dig _reproduce.@.action_name" execute   # no name to find it by: the whole pipeline
+assert "axs byname pyramid , get volume ,= save $TEMP_DIR/pyr_default , get_path" "$TEMP_DIR/pyr_default"
+assert "axs bypath $TEMP_DIR/pyr_default , get volume" 12.0
+assert 'axs byname pyramid , get volume ,= dig _run_facts.environment , __contains__ pyramid' True
+assert 'axs noop 5 , __round__ ,= 2>&1 | grep "^ValueError:" | grep -o "only a step called on an Entry.*"' "only a step called on an Entry has a layer to freeze, not one called on 5"
+assert "axs execute ---='[\"=\"]' 2>&1 | grep ^ValueError: | grep -o \"'=' (a frozen layer).*\"" "'=' (a frozen layer) can only follow a call: ['=']"
+if git -C "$AXS_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+    assert 'axs get head_commit' "$(git -C "$AXS_DIR" rev-parse --short HEAD)"
+    assert 'axs byname pyramid , get volume ,= dig _run_facts.axs.commit' "$(git -C "$AXS_DIR" rev-parse --short HEAD)"
+fi
+assert_end frozen_layers
 
 assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"
 assert 'axs noop --x+=1 --x+=2 2>&1 | grep "^ValueError:"' "ValueError: --x+ is given twice in the same call, as 1 and as 2 (to add several values at once, give a list: --x+,=first,second)"

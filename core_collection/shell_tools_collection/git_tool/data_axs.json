@@ -7,6 +7,7 @@
 
     "_presets": {
         "current_branch":   { "git_args": "branch --show-current", "capture_output": true },
+        "head_commit":      { "git_args": "rev-parse --short HEAD", "capture_output": true, "suppress_stderr": true },
         "changed_files":    { "git_args": "status --porcelain", "capture_output": true, "split_to_lines": true },
         "is_clean":         { "shell_cmd_template": "test -z \"$(#{tool_path}# status --porcelain)\"", "return_success": true },
         "pull":             { "git_args": "pull" },
@@ -14,6 +15,7 @@
     },
 
     "current_branch":   [ "@", "run", [], { "_mix": [ "current_branch" ] } ],
+    "head_commit":      [ "@", "run", [], { "_mix": [ "head_commit" ] } ],
     "changed_files":    [ "@", "run", [], { "_mix": [ "changed_files" ] } ],
     "is_clean":         [ "@", "run", [], { "_mix": [ "is_clean" ] } ]
 }

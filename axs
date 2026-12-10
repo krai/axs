@@ -134,14 +134,14 @@ def cli_parse(arglist):
     pipeline, call_tokens = [], []
 
     for token in arglist:
-        if token in (',', ',-') or re.match(r'^,\w+$', token):
+        if token in (',', ',-', ',=') or re.match(r'^,\w+$', token):
             if call_tokens:
                 pipeline.append( parse_call(call_tokens) )
                 call_tokens = []
-            elif token==',' and pipeline and pipeline[-1]!='-':
+            elif token==',' and pipeline and pipeline[-1] not in ('-', '='):
                 pipeline.append( [] )       # " , , ": an empty call between two separators means "back to the kernel Entry"
-            if token==',-':
-                pipeline.append( '-' )
+            if token in (',-', ',='):
+                pipeline.append( token[1:] )
             elif token!=',':
                 pipeline.append( int(token[1:]) if token[1:].isdigit() else token[1:] )     # ",N" or ",name": pass the result on
         else:

@@ -92,6 +92,22 @@ class Entry(ActionSource):
         return kernel()
 
 
+    def call_on(self, entry_name, action_name, pos_params=None, presets=None, **named_params):
+        """Call an action on the Entry found by name (the kernel Entry if entry_name is None), with its positional parameters,
+            the names of its presets, and the rest of the named parameters: one call on another Entry, written as one expression,
+            as a frozen layer's _reproduce is (see the kernel's frozen_layer()), its named parameters easy to change in place.
+            Raises LookupError if no Entry has that name.
+
+            Usage examples:
+                axs call_on pyramid get ---pos_params='["volume"]' --height=9            # => 18.0
+                axs call_on shell run ---presets='["capture"]' --who=Bob                 # => Hello, Bob
+        """
+        target = kernel() if entry_name is None else kernel().call('byname', [entry_name])
+        if target is None:
+            raise LookupError(f"[{self.get_name()}] there is no Entry named '{entry_name}' to call '{action_name}' on")
+        return target.call(action_name, pos_params or [], { **named_params, **( {'_mix': presets} if presets else {} ) })
+
+
     @on_real_entry
     def storage_backend(self):
         """Return the storage backend of this Entry, or None if it has never been given one.

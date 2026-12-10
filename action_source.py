@@ -9,6 +9,7 @@ import builtins
 import difflib
 import importlib
 import inspect
+import time
 import sys
 import textwrap
 from copy import deepcopy
@@ -502,7 +503,11 @@ class ActionSource(ParamSource):
                 N       (" ,N " on the command line)    the previous result is inserted at position N of its positional parameters,
                                                         and it is called on the originator;
                 "name"  (" ,name " on the command line) the previous result becomes its named parameter "name",
-                                                        and it is called on the originator.
+                                                        and it is called on the originator;
+                "="     (" ,= " on the command line)    after a step: instead of its result, the step's frozen layer is passed on,
+                                                        a new Entry, not stored yet, made by the kernel Entry's frozen_layer()
+                                                        from the layer the step's own parameters formed, the values computed in it,
+                                                        and every lookup made while the step ran (only such a step is watched).
             A passing marker followed by "-" makes the call on the previous step's object instead ("this is how a result gets stored
             back into the Entry that produced it"); "-" followed by a passing marker passes the previous step's object itself.
             A trailing "-" or [] makes the pipeline return that object. An empty pipeline returns the originator.
@@ -515,11 +520,17 @@ class ActionSource(ParamSource):
                 axs noop hello ,arg noop                                                 # => hello
                 axs byname foo , get greeting ,1 ,- plant copy , get copy                # => hello from foo
                 axs byname baz , get_name ,- ,0 noop                                     # => axs byname baz
+                axs byname pyramid , get volume --height=9 ,= entry_data
+                axs byname pyramid , get volume --height=9 ,= save my_pyramid
         """
         result = current_object = previous_object = self
         passing = None      # (position or name, value) to pass into the next call
 
-        for step in pipeline:
+        for step_index, step in enumerate(pipeline):
+            if step == '=':
+                if step_index==0 or type(pipeline[step_index-1])!=list or pipeline[step_index-1]==[]:
+                    raise ValueError(f"[{self.get_name()}] '=' (a frozen layer) can only follow a call: {pipeline!r}")
+                continue            # handled with the step before it
             if step == []:
                 current_object = self
                 continue
@@ -548,7 +559,21 @@ class ActionSource(ParamSource):
                 passing = None
 
             previous_object = current_object
-            if isinstance(current_object, ActionSource):
+            if step_index+1 < len(pipeline) and pipeline[step_index+1] == '=':
+                if not isinstance(current_object, ActionSource):
+                    raise ValueError(f"[{self.get_name()}] only a step called on an Entry has a layer to freeze, not one called on {current_object!r}")
+                started = time.time()
+                frame   = [ ('frozen step', id(step)), None, [], None ]
+                FIRING_STACK.append(frame)          # from here on every lookup is noted (see record_dependency())
+                try:
+                    layer  = current_object.call('get', ['__entry__'], named_params)    # the layer this step's own parameters form
+                    result = layer.call(action_name, pos_params)
+                finally:
+                    FIRING_STACK.remove(frame)
+                origin = None if self is self.call('kernel') else self.get_name()
+                result = self.call('kernel').call('frozen_layer', [ layer, action_name, pos_params, result, frame[2],
+                                                                    pipeline[:step_index+1], origin, started, time.time() ])
+            elif isinstance(current_object, ActionSource):
                 result = current_object.call(action_name, pos_params, named_params)
             else:       # a plain object's method: expressions in its parameters are computed in the pipeline's own context
                 result = getattr(current_object, action_name)( *self._resolved(pos_params), **self._resolved(named_params) )
