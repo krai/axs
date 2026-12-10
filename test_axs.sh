@@ -144,6 +144,18 @@ git init -q --bare "$BARE" && git -C "$REPO" remote add origin "$BARE" && git -C
 git -C "$REPO" add . && git -C "$REPO" -c user.name=axs -c user.email=axs@example.com commit -q -m second
 assert "axs bypath $REPO , run +push +quiet +succeeded" True
 assert "git -C $BARE log -1 --format=%s main" second
+git -C "$BARE" symbolic-ref HEAD refs/heads/main                                 # so that clones check out main
+assert "axs byname git_tool , clone --url=$BARE --newborn_entry_name=my_clone +quiet" 'axs byname my_clone'   # a newborn of entry_creator
+assert 'axs byname my_clone , entry_data' "{'_parent_names': ['git_repo'], 'url': '$BARE', 'repo_name': 'bare_remote', 'file_name': ['cloned_bare_remote']}"
+assert 'axs byname my_clone , get current_branch' main
+assert 'axs byname my_clone , get is_clean' True                                  # the Entry's data_axs.json is outside the repository
+assert "axs byname my_clone , run --git_args='log -1 --format=%s' +capture" second
+assert "axs byname my_clone , get in_dir" "$AXS_WORK_COLLECTION/my_clone/cloned_bare_remote"
+assert "axs byname git_tool , clone --url=$BARE +quiet" 'axs byname bare_remote'  # named after the repository by default
+assert "axs byname git_tool , clone --url=$BARE --newborn_entry_name=my_clone 2>&1 | grep '^FileExistsError:' | grep -o 'already has.*'" "already has an Entry named 'my_clone'"
+assert "axs byname git_tool , clone --url=$TEMP_DIR/no_such_repo.git +quiet 2>&1 | grep '^RuntimeError:' | grep -o 'could not.*'" "could not clone $TEMP_DIR/no_such_repo.git, so the Entry 'no_such_repo' was removed"
+assert 'axs byname no_such_repo' None
+assert 'ls "$AXS_WORK_COLLECTION" | grep -c no_such_repo' 0
 if git -C "$AXS_DIR" rev-parse --git-dir >/dev/null 2>&1; then                  # the kernel Entry is a git_repo: its directory is the axs checkout
     assert 'axs get current_branch' "$(git -C "$AXS_DIR" branch --show-current)"
     assert 'axs get in_dir' "$AXS_DIR"

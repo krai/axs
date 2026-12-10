@@ -1,9 +1,15 @@
 {
-    "_parent_names": [ "shell" ],
+    "_parent_names": [ "shell", "entry_creator" ],
 
     "tool_path": "git",
     "git_args": "status",
     "shell_cmd_template": "#{tool_path}# #{git_args}#",
+
+    "repo_name":                [ "@", "repo_name_from_url" ],
+    "newborn_entry_name":       [ "@", "substitute", [ "#{repo_name}#" ] ],
+    "newborn_parent_names":     [ "git_repo" ],
+    "newborn_param_names":      [ "url", "repo_name" ],
+    "newborn_file_name":        [ "@", "substitute", [[ "cloned_#{repo_name}#" ]] ],
 
     "_presets": {
         "current_branch":   { "git_args": "branch --show-current", "capture_output": true },
