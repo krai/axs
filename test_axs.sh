@@ -197,7 +197,7 @@ assert 'ls "$AXS_WORK_COLLECTION" | grep -c greeting_for_Alice' 1               
 assert 'axs byname greeting_writer , write --who=Carol --newborn_parent_names,=foo , entry_data , get _parent_names' '["foo"]'
 assert 'axs byname greeting_for_Carol , get greeting' Hello                         # copied, so its own value wins over foo's
 assert 'axs byname greeting_writer , write --who=Alice 2>&1 | grep "^FileExistsError:" | grep -o "already has.*"' "already has an Entry named 'greeting_for_Alice'"
-assert 'axs byname greeting_writer , write --who=Eve --shell_cmd_template=false 2>&1 | grep "^RuntimeError:" | grep -o "did not.*"' "did not succeed, so the Entry 'greeting_for_Eve' was removed"
+assert 'axs byname greeting_writer , write --who=Eve --cmd=false 2>&1 | grep "^RuntimeError:" | grep -o "did not.*"' "did not succeed, so the Entry 'greeting_for_Eve' was removed"
 assert 'axs byname greeting_for_Eve' 'null'
 assert 'ls "$AXS_WORK_COLLECTION" | grep -c greeting_for_Eve' 0
 assert "axs byname greeting_writer , write --who=Fay --newborn_entry_name.@.pos_params.0='greeting_from_#{who}#'" '["@", "call_on", [null, "byname", ["greeting_from_Fay"]]]'   # the template changed in place

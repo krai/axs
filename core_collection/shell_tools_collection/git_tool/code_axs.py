@@ -31,8 +31,8 @@ def clone(url, tool_path, newborn_entry, newborn_entry_path, clone_options='', _
         with url and repo_name in its data; git then clones into its file_name, and clone_options are added to git's command line.
         Raises RuntimeError if git fails, after removing the Entry.
     """
-    shell_cmd = [ tool_path, 'clone' ] + shlex.split(clone_options or '') + [ url, newborn_entry_path ]
-    if not __entry__.call('run', [ shell_cmd ], { 'return_success': True }):
+    cmd = [ tool_path, 'clone' ] + shlex.split(clone_options or '') + [ url, newborn_entry_path ]
+    if not __entry__.call('run', [ cmd ], { 'return_success': True }):
         __entry__.call('discard_newborn', [ newborn_entry ])
         raise RuntimeError(f"[{__entry__.get_name()}] git could not clone {url}, so the Entry '{newborn_entry.get_name()}' was removed")
     return newborn_entry

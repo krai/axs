@@ -1,6 +1,5 @@
 {
-    "shell_cmd": [ "@", "substitute", [ [ "@", "get", "shell_cmd_template" ] ] ],
-    "shell_cmd_template": "echo #{greeting}#, #{who}#",
+    "cmd": [ "@", "substitute", "echo #{greeting}#, #{who}#" ],
     "greeting": "Hello",
     "who": "world",
 

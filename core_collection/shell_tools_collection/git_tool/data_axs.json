@@ -3,7 +3,7 @@
 
     "tool_path": "git",
     "git_args": "status",
-    "shell_cmd_template": "#{tool_path}# #{git_args}#",
+    "cmd": [ "@", "substitute", "#{tool_path}# #{git_args}#" ],
 
     "repo_name":                [ "@", "repo_name_from_url" ],
     "newborn_entry_name":       [ "@", "substitute", [ "#{repo_name}#" ] ],
@@ -15,7 +15,7 @@
         "current_branch":   { "git_args": "branch --show-current", "capture_output": true },
         "head_commit":      { "git_args": "rev-parse --short HEAD", "capture_output": true, "suppress_stderr": true },
         "changed_files":    { "git_args": "status --porcelain", "capture_output": true, "split_to_lines": true },
-        "is_clean":         { "shell_cmd_template": "test -z \"$(#{tool_path}# status --porcelain)\"", "return_success": true },
+        "is_clean":         { "cmd": [ "@", "substitute", "test -z \"$(#{tool_path}# status --porcelain)\"" ], "return_success": true },
         "pull":             { "git_args": "pull" },
         "push":             { "git_args": "push" }
     },
