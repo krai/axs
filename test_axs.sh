@@ -140,12 +140,21 @@ assert "axs bypath $REPO , get is_clean" false
 assert "axs bypath $REPO , get changed_files" '["?? new_file"]'
 assert "axs byname git_tool , get current_branch --in_dir=$REPO" main               # git_tool works anywhere it is told to
 assert "axs byname git_tool , run --git_args=--version +capture , startswith 'git version'" 'true'
-assert "axs byname git_tool , preset_names" '["current_branch", "head_commit", "changed_files", "is_clean", "pull", "push", "capture", "lines", "quiet", "succeeded", "silent"]'
+assert "axs byname git_tool , preset_names" '["current_branch", "head_commit", "changed_files", "is_clean", "pull", "push", "log", "show", "capture", "lines", "quiet", "succeeded", "silent"]'
 BARE="$TEMP_DIR/bare_remote.git"                                                # +push into a throwaway bare repository
 git init -q --bare "$BARE" && git -C "$REPO" remote add origin "$BARE" && git -C "$REPO" push -q -u origin main 2>/dev/null
 git -C "$REPO" add . && git -C "$REPO" -c user.name=axs -c user.email=axs@example.com commit -q -m second
 assert "axs bypath $REPO , run +push +quiet +succeeded" true
 assert "git -C $BARE log -1 --format=%s main" second
+git -C "$REPO" switch -q -c side && git -C "$REPO" -c user.name=axs -c user.email=axs@example.com commit -q --allow-empty -m on_the_side && git -C "$REPO" switch -q main
+assert "axs bypath $REPO , run +log +capture | grep -c '^\* commit'" 3                    # all branches
+assert "axs bypath $REPO , run +log --revision=main +capture | grep -c '^\* commit'" 2     # one branch
+assert "axs bypath $REPO , run +log --revision=main..side +capture | grep -c '^\* commit'" 1   # a range
+assert "axs bypath $REPO , run +log +capture | grep -c 'data_axs.json'" 1                   # --stat: the files each commit changed
+assert "axs bypath $REPO , run +show +capture | grep -c '^    second'" 1                    # the current branch's last commit
+assert "axs bypath $REPO , run +show --revision=side +capture | grep -c '^    on_the_side'" 1
+assert "axs bypath $REPO , get cmd +log" 'git log --graph --stat --decorate --all'
+assert "axs bypath $REPO , get cmd +show" 'git show HEAD'
 git -C "$BARE" symbolic-ref HEAD refs/heads/main                                 # so that clones check out main
 assert "axs byname git_tool , clone --url=$BARE --newborn_entry_name=my_clone +quiet" '["@", "call_on", [null, "byname", ["my_clone"]]]'   # a newborn of entry_creator
 assert 'axs byname my_clone , entry_data' "{\"_parent_names\": [\"git_repo\"], \"url\": \"$BARE\", \"repo_name\": \"bare_remote\", \"file_name\": [\"cloned_bare_remote\"]}"

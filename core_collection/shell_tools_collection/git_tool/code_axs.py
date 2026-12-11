@@ -8,6 +8,14 @@
 
     $ axs byname git_tool , clone --url=https://github.com/krai/axs.git --newborn_entry_name=axs_copy +quiet
     $ axs byname axs_copy , get current_branch
+
+    Its presets for looking at a repository (the kernel Entry's, here) show it as git does on a terminal, in colour and through a pager,
+    or, with +capture, return it as plain text:
+    $ axs run +log                      the history of all branches: git log --graph --stat --decorate --all
+    $ axs run +log +capture             the same, as a string
+    $ axs run +log --revision=main      of one commit, branch or tag (or a range, main..side)
+    $ axs run +show                     the current branch's last commit: git show HEAD
+    $ axs run +show --revision=v1.0     a commit, branch or tag
 """
 
 import os

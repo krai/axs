@@ -17,7 +17,9 @@
         "changed_files":    { "git_args": "status --porcelain", "capture_output": true, "split_to_lines": true },
         "is_clean":         { "cmd": [ "@", "substitute", "test -z \"$(#{tool_path}# status --porcelain)\"" ], "return_success": true },
         "pull":             { "git_args": "pull" },
-        "push":             { "git_args": "push" }
+        "push":             { "git_args": "push" },
+        "log":              { "git_args": [ "@", "substitute", "log --graph --stat --decorate #{revision}#" ], "revision": "--all" },
+        "show":             { "git_args": [ "@", "substitute", "show #{revision}#" ], "revision": "HEAD" }
     },
 
     "current_branch":   [ "@", "run", [], { "_mix": [ "current_branch" ] } ],
