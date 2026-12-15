@@ -218,6 +218,18 @@ assert 'axs byname little' 'null'
 assert 'axs byname entry_creator , claim_newborn 2>&1 | grep "^ValueError:" | grep -o "a newborn.*"' "a newborn needs a name: give newborn_entry_name"
 assert_end entry_creator
 
+assert 'axs byname palette_extra , get palette' '{"red": "#f00", "blue": "#00f"}'     # merged parameters: "palette+" tops up its parent's, null removes
+assert 'axs byname palette_extra , entry_data , get palette+' '{"blue": "#00f", "green": null}'   # what is stored is only the top-up
+assert 'axs byname palette_mixed , get palette' '{"orange": "#f80", "red": "#f00", "blue": "#00f"}'   # "palette+": {} binds two parents, the first winning
+assert 'axs byname palette_mixed , dig palette.green --safe' null
+assert "axs byname palette_mixed , substitute 'red is #{palette.red}#'" 'red is #f00'
+assert 'axs byname palette_extra , get palette +dark' '{"red": "#800", "blue": "#008"}'   # a preset tops up too
+assert 'axs byname palette_mixed , get palette +dark' '{"orange": "#f80", "red": "#800", "blue": "#008"}'
+assert "axs byname palette_extra , get palette ---palette+='{\"pink\": \"#f8c\"}'" '{"red": "#f00", "blue": "#00f", "pink": "#f8c"}'   # and a call
+assert 'axs byname palette_mixed , get favourites' '["red", "blue", "orange"]'          # lists are appended, the parents joined in order
+assert 'axs byname palette_base , get palette' '{"red": "#f00", "green": "#0f0"}'       # nothing stored changes
+assert_end merged_parameters
+
 assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"
 assert 'axs noop --x+=1 --x+=2 2>&1 | grep "^ValueError:"' "ValueError: --x+ is given twice in the same call, as 1 and as 2 (to add several values at once, give a list: --x+,=first,second)"
 assert "axs noop ---arg='{\"a\": 1, \"a\": 2}' 2>&1 | grep '^ValueError:'" "ValueError: JSON object has the key 'a' twice, as 1 and as 2"

@@ -93,7 +93,27 @@ def augment_value(orig_value, diff):
         raise TypeError(f"Cannot augment a {type(orig_value).__name__} with a {type(diff).__name__}") from None
 
 
+MISSING = object()          # nothing at all, as opposed to None
 FIRING_STACK = []   # one frame per inert expression being computed: [ (id of its holder, name), cache owner, dependencies ]
+
+def laid_over(top, bottom, none_removes=False):
+    """Return top laid over bottom, both left unchanged: where top is a dictionary, its keys are added to bottom's (if bottom is one),
+        dictionaries under the same key being laid over each other the same way, one level down; anything else in top wins.
+        A missing top (MISSING) leaves bottom as it is. With none_removes (for a top-up, "name+"), a key whose value in top is None
+        is removed instead; without it (for the union of parents' contributions), None is a value like any other.
+    """
+    if top is MISSING:
+        return bottom
+    if type(top)!=dict or ( type(bottom)!=dict and not none_removes ):
+        return top
+    result = dict(bottom) if type(bottom)==dict else {}
+    for key, value in top.items():
+        if value is None and none_removes:
+            result.pop(key, None)
+        else:
+            result[key] = laid_over(value, result.get(key, MISSING), none_removes)
+    return result
+
 
 def versioned(provider_object):
     """Return the pair (provider_object, its data version), or (None, None) when nothing provides a parameter.
@@ -101,19 +121,20 @@ def versioned(provider_object):
     return ( provider_object, provider_object.data_version if provider_object is not None else None )
 
 
-def record_dependency(asking_object, param_name, provider_object):
+def record_dependency(asking_object, param_name, signature):
     """Note, for the inert expression currently being computed (if any), that asking_object looked up param_name
-        and found it in provider_object (None if nowhere), at provider_object's current data version.
+        and found what signature says (see ParamSource._lookup()): its provider (None if nowhere) at its current data version,
+        or, for a merged parameter, its first provider with the data versions of every layer that took part.
     """
     if FIRING_STACK:
-        FIRING_STACK[-1][2].append( (asking_object, param_name, versioned(provider_object)) )
+        FIRING_STACK[-1][2].append( (asking_object, param_name, signature) )
 
 
 def dependencies_still_hold(dependencies):
     """Return whether every recorded lookup (see record_dependency()), repeated by the object that made it,
         would still find the same provider at the same data version.
     """
-    return all( versioned(asking_object.provider_of(param_name))==recorded for asking_object, param_name, recorded in dependencies )
+    return all( asking_object._lookup(param_name)[2]==recorded for asking_object, param_name, recorded in dependencies )
 
 
 def on_real_entry(method):
@@ -134,6 +155,15 @@ class ParamSource:
         except for parameters whose names start with '_', which are never inherited.
         Writing (__setitem__(), plant(), pluck()) always targets the object's own data at the top level,
         so a value set on a child shadows the inherited one without changing the parent.
+
+        A parameter stored as "name+" adds to what its object inherits instead of replacing it (see _contribution()), as '+' does
+        in a call: a dictionary is laid over the union of what the parents contribute, the earlier parent winning where two contribute
+        the same key, with None removing a key; a list is appended to the parents' lists, joined in parent order (so a list read as
+        a search path, earliest first, gets the most general entries first); a string or a number is added to the first contributing
+        parent's value. "name+": {} (or []) joins the parents without adding anything. An ancestor reached in several ways contributes
+        once. The first object in the hierarchy that has "name" or "name+" decides, so where neither is said, nothing is merged at that
+        level; a plain "name" replaces whatever its own line would contribute (but not a sibling's). Presets and calls can add the same way.
+        get() and dig() give the merged value as a new structure.
 
         Explicit edits of an inherited parameter (plant() or pluck() below its top level, augmenting it with '+',
         or dig() with vivify) first store a deep copy of the whole parameter in own data (see own_value()),
@@ -396,23 +426,85 @@ class ParamSource:
     def __getitem__(self, param_name):
         """Return the value of a parameter from the first object in the hierarchy that has it (see provider_of()),
             with any expressions in it fired on this object (see _resolved()); a value without expressions is returned by reference.
+            If that object has it as "name+", the value is merged (see _contribution()), and returned as a new structure.
             Parameters whose names start with '_' are only looked up in this object's own data, and through overrides
             (see override_chain_generator()). Parameter names are converted to strings. Raises KeyError if the parameter is missing.
         """
-        param_name = str(param_name)
-        return self._resolved( self._stored_value(param_name), param_name, self.provider_of(param_name) )
+        param_name          = str(param_name)
+        value, provider     = self._stored_value(param_name, with_provider=True)
+        merged              = param_name not in provider.own_data()
+        return self._resolved( value, None if merged else param_name, None if merged else provider )
 
 
-    def _stored_value(self, param_name):
-        """Return the value of a parameter as stored, by reference, with no expression in it fired.
-            Raises KeyError if the parameter is missing.
+    def _stored_value(self, param_name, with_provider=False):
+        """Return the value of a parameter as stored, with no expression in it fired: by reference, unless it is merged
+            (stored as "name+" in the first object that has it), in which case it is put together (see _contribution()).
+            With with_provider set, returns the pair (value, provider). Raises KeyError if the parameter is missing.
         """
-        param_name  = str(param_name)
-        provider    = self.provider_of(param_name)
-        record_dependency(self, param_name, provider)
-        if provider is None:
+        param_name                  = str(param_name)
+        provider, value, signature  = self._lookup(param_name)
+        record_dependency(self, param_name, signature)
+        if value is MISSING:
             raise KeyError(param_name)
-        return provider.own_data()[param_name]
+        return (value, provider) if with_provider else value
+
+
+    def _lookup(self, param_name):
+        """Return what a lookup of param_name finds, as the triple (provider, value as stored or MISSING, signature): the signature,
+            which says whether a cached value still holds (see dependencies_still_hold()), is the provider with its data version,
+            or, for a merged parameter, the provider with the data versions of every layer that took part.
+        """
+        provider = self.provider_of(param_name)
+        if provider is None:
+            return None, MISSING, versioned(None)
+        if param_name in provider.own_data():
+            return provider, provider.own_data()[param_name], versioned(provider)
+        contributors = []
+        value = provider._contribution(param_name, contributors)
+        return provider, value, ( provider, tuple( versioned(contributor) for contributor in contributors ) )
+
+
+    def _contribution(self, param_name, contributors):
+        """Return what this object contributes to a merged parameter, as stored, or MISSING: its own "name" (which hides whatever
+            lies beneath it), or its "name+" added to what its parents contribute, or, saying neither, the contribution of its first
+            parent that has one. What "name+" does depends on its own type, as '+' does in a call (see augment_value()):
+                a dictionary is laid over the union of the parents' dictionaries, the earlier parent winning (see laid_over()),
+                a list is appended to the parents' lists, joined in parent order,
+                a string or a number is added to the first contributing parent's value only (as a plain lookup would find it).
+            Parents are searched depth first, as lookups do, but only through overrides for names starting with '_'.
+            Every object that has a say is added to contributors, and contributes only once, however many ways it is reached
+            (so a common ancestor in a diamond is not counted twice). Raises TypeError if "name+" cannot be added to what is inherited,
+            which includes an inherited expression (its value is only known once it is computed) and a "name+" that is one.
+        """
+        if any( self is contributor for contributor in contributors ):
+            return MISSING
+        own_data = self.own_data()
+        if param_name in own_data:
+            contributors.append(self)
+            return own_data[param_name]
+        parents = self.parent_objects() if self.is_override() or not param_name.startswith('_') else []
+        contributions = ( parent_object._contribution(param_name, contributors) for parent_object in parents )
+        if param_name + '+' not in own_data:
+            return next( (contribution for contribution in contributions if contribution is not MISSING), MISSING )
+
+        contributors.append(self)
+        top_up = own_data[param_name + '+']
+        if is_expression(top_up):
+            raise TypeError(f"[{self.get_name()}] {param_name}+ is an expression: only stored values can be added to what is inherited")
+        if type(top_up) not in (dict, list):
+            inherited = next( (contribution for contribution in contributions if contribution is not MISSING), None )
+            return augment_value(inherited, top_up)
+        inherited = [ contribution for contribution in contributions if contribution is not MISSING ]
+        if any( is_expression(contribution) for contribution in inherited ):
+            raise TypeError(f"[{self.get_name()}] the {param_name} it inherits is an expression, whose value is only known once it is computed: it cannot be added to")
+        if any( type(contribution)!=type(top_up) for contribution in inherited ):
+            raise TypeError(f"[{self.get_name()}] cannot add a {type(top_up).__name__} to an inherited {param_name} of another type")
+        if type(top_up)==list:
+            return sum(inherited, []) + top_up
+        union = MISSING
+        for contribution in inherited:
+            union = laid_over(union, contribution)
+        return laid_over(top_up, union, none_removes=True)
 
 
     def _resolved(self, value, path=None, holding_object=None):
@@ -431,11 +523,13 @@ class ParamSource:
 
 
     def provider_of(self, param_name):
-        """Return the first object in the hierarchy (as __getitem__() searches it) whose own data has the parameter, or None.
+        """Return the first object in the hierarchy (as __getitem__() searches it) whose own data has the parameter,
+            either as "name" or as "name+" (merged, see _contribution()), or None.
         """
         param_name = str(param_name)
         for source_object in ( self.override_chain_generator() if param_name.startswith('_') else self.hierarchy_generator() ):
-            if param_name in source_object.own_data():
+            own_data = source_object.own_data()
+            if param_name in own_data or param_name + '+' in own_data:
                 return source_object
         return None
 
@@ -528,6 +622,8 @@ class ParamSource:
                 axs dig greek.5 --greek,=alpha,beta --safe                               # => null
                 axs byname pyramid , dig volume.@.action_name                            # => pyramid_volume
                 axs byname pyramid , dig base_area.@.named_params --base_area.@.named_params.a=5   # => {"a": 5}
+                axs byname palette_extra , get palette                                  # => {"red": "#f00", "blue": "#00f"}
+                axs byname palette_mixed , dig palette.orange                            # => #f80
         """
         if vivify and self.is_override():
             return self.real_entry().dig(key_path, safe=safe, safe_value=safe_value, vivify=True, next_key=next_key)
@@ -549,6 +645,8 @@ class ParamSource:
         if vivify and self.own_value(path) is None:     # a vivifying walk is an edit, so it must only ever reach own data
             self.__setitem__( path, new_container(following[0]) )
         holding_object  = self.provider_of(path)
+        if holding_object is not None and path not in holding_object.own_data():
+            holding_object = None                       # merged: put together anew, so nothing computed in it is cached there
         struct_ptr      = self._stored_value(path)
         for depth, key_syllable in enumerate(key_path[1:], start=1):
             if key_syllable==EXPRESSION_MARKER:
@@ -800,6 +898,60 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_substitute_structures(self):       self.assertEqual( self.child.substitute({'#{z}#': ['#{x}#', ['AS#IS', '#{x}#']]}), {'child': ['left', '#{x}#']} )
         def test_substitute_times(self):
             self.child['indirect'] = '#{x}#'; self.assertEqual( (self.child.substitute('#{indirect}#'), self.child.substitute('#{indirect}#', times=2)), ('#{x}#', 'left') )
+
+    class TestMergedParams(unittest.TestCase):
+        """Parameters stored as "name+" top up what their layer inherits (see ParamSource._contribution())."""
+
+        def setUp(self):    # a diamond: child(left, right), left(base), right(base); left merges, right replaces
+            self.base   = ParamSource('base',   { 'foo': { 'a': 1, 'shared': 'base' }, 'deep': { 'x': { 'p': 1 } }, '_own': { 'u': 1 } })
+            self.left   = ParamSource('left',   { 'foo+': { 'b': 2 } }, [self.base])
+            self.right  = ParamSource('right',  { 'foo': { 'c': 3, 'shared': 'right' } }, [self.base])
+            self.child  = ParamSource('child',  { 'foo+': { 'd': 4 } }, [self.left, self.right])
+
+        def test_union_of_parents(self):            self.assertEqual( self.child['foo'], { 'a': 1, 'b': 2, 'c': 3, 'd': 4, 'shared': 'base' } )   # the earlier parent wins
+        def test_merge_on_own_line(self):           self.assertEqual( self.left['foo'], { 'a': 1, 'b': 2, 'shared': 'base' } )
+        def test_replace_hides_own_line_only(self): self.assertEqual( self.right['foo'], { 'c': 3, 'shared': 'right' } )
+        def test_nothing_said_no_merge_here(self):  self.assertEqual( ParamSource('quiet', {}, [self.left, self.right])['foo'], { 'a': 1, 'b': 2, 'shared': 'base' } )   # left's, whole
+        def test_empty_top_up_binds_parents(self):  self.assertEqual( ParamSource('binder', { 'foo+': {} }, [self.right, self.left])['foo'], { 'a': 1, 'b': 2, 'c': 3, 'shared': 'right' } )
+        def test_plain_value_replaces_all(self):    self.assertEqual( ParamSource('own', { 'foo': { 'z': 0 } }, [self.left, self.right])['foo'], { 'z': 0 } )
+        def test_none_removes(self):                self.assertEqual( ParamSource('less', { 'foo+': { 'a': None, 'shared': None } }, [self.left])['foo'], { 'b': 2 } )
+        def test_nested_merge(self):                self.assertEqual( ParamSource('kid', { 'deep+': { 'x': { 'q': 2 } } }, [self.base])['deep'], { 'x': { 'p': 1, 'q': 2 } } )
+        def test_nothing_stored_is_changed(self):
+            self.child['foo']; ParamSource('less', { 'foo+': { 'a': None } }, [self.left])['foo']
+            self.assertEqual( (self.base.own_data()['foo'], self.left.own_data()['foo+']), ({ 'a': 1, 'shared': 'base' }, { 'b': 2 }) )
+        def test_dig_into_merged(self):             self.assertEqual( [ self.child.dig('foo.' + k) for k in ('a', 'b', 'c', 'd', 'shared') ], [1, 2, 3, 4, 'base'] )
+        def test_dig_into_removed_key(self):        self.assertRaises( KeyError, ParamSource('less', { 'foo+': { 'a': None } }, [self.left]).dig, 'foo.a' )
+        def test_dig_missing_safe(self):            self.assertIsNone( self.child.dig('foo.nowhere', safe=True) )
+        def test_dig_nested(self):                  self.assertEqual( ParamSource('kid', { 'deep+': { 'x': { 'q': 2 } } }, [self.base]).dig('deep.x.p'), 1 )
+        def test_substitute_sees_merged(self):      self.assertEqual( self.child.substitute('#{foo.c}#-#{foo.d}#'), '3-4' )
+        def test_get_default_when_missing(self):    self.assertEqual( ParamSource('bare', { 'other+': { 'k': None } })['other'], {} )
+        def test_override_tops_up(self):            self.assertEqual( ParamSource(own_data={ 'foo+': { 'e': 5 } }, parent_objects=[self.left], is_override=True)['foo'], { 'a': 1, 'b': 2, 'e': 5, 'shared': 'base' } )
+        def test_provider_is_first_layer(self):     self.assertIs( self.child.provider_of('foo'), self.child )
+        def test_underscore_not_inherited(self):    self.assertEqual( ParamSource('kid', { '_own+': { 'v': 2 } }, [self.base])['_own'], { 'v': 2 } )
+        def test_underscore_through_override(self):
+            entry = ParamSource('entry', { '_own': { 'u': 1 } })
+            self.assertEqual( ParamSource(own_data={ '_own+': { 'v': 2 } }, parent_objects=[entry], is_override=True)['_own'], { 'u': 1, 'v': 2 } )
+        def test_list_appends_through_diamond(self):    # the common ancestor contributes once
+            base = ParamSource('base', { 'steps': ['fetch'] })
+            builder, tester = ParamSource('builder', { 'steps+': ['build'] }, [base]), ParamSource('tester', { 'steps+': ['test'] }, [base])
+            self.assertEqual( ParamSource('release', { 'steps+': ['package'] }, [builder, tester])['steps'], ['fetch', 'build', 'test', 'package'] )
+        def test_list_keeps_deliberate_repeats(self): self.assertEqual( ParamSource('kid', { 'steps+': ['x'] }, [ ParamSource('base', { 'steps': ['test', 'clean', 'test'] }) ])['steps'], ['test', 'clean', 'test', 'x'] )
+        def test_number_builds_on_first_parent(self):
+            base = ParamSource('base', { 'timeout': 10 })
+            slow, patient = ParamSource('slow', { 'timeout+': 20 }, [base]), ParamSource('patient', { 'timeout+': 5 }, [base])
+            self.assertEqual( (slow['timeout'], patient['timeout'], ParamSource('both', { 'timeout+': 1 }, [slow, patient])['timeout']), (30, 15, 31) )
+        def test_string_builds_on_first_parent(self):
+            base = ParamSource('base', { 'flags': '-v' })
+            fast, debug = ParamSource('fast', { 'flags': '-O3' }, [base]), ParamSource('debug', { 'flags+': ' -g' }, [base])
+            self.assertEqual( (debug['flags'], ParamSource('combo', { 'flags+': ' --colour' }, [fast, debug])['flags']), ('-v -g', '-O3 --colour') )
+        def test_scalar_with_nothing_inherited(self): self.assertEqual( ParamSource('alone', { 'n+': 3 })['n'], 3 )
+        def test_mismatched_types(self):            self.assertRaises( TypeError, ParamSource('kid', { 'steps+': { 'k': 1 } }, [ ParamSource('base', { 'steps': ['a'] }) ]).__getitem__, 'steps' )
+        def test_dict_ancestor_counted_once(self):  # a contributor reached twice adds nothing the second time
+            contributors = []; self.child._lookup('foo') and self.child.provider_of('foo')._contribution('foo', contributors)
+            self.assertEqual( [ c.get_name() for c in contributors ].count('base'), 1 )
+        def test_edit_copies_merged_value(self):    # own_value() (used by edits) stores the merged value as a plain one
+            kid = ParamSource('kid', { 'foo+': { 'k': 9 } }, [self.base]); kid.own_value('foo')
+            self.assertEqual( (kid.own_data()['foo'], kid['foo']), ({ 'a': 1, 'k': 9, 'shared': 'base' }, { 'a': 1, 'k': 9, 'shared': 'base' }) )
 
     if __name__ == '__main__':
         unittest.main(verbosity=2)

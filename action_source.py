@@ -966,5 +966,32 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             self.assertEqual( ActionSource('fan', {'n': 5}, [self.base]).call('execute', [[ ['get', 'n'], ['__sub__', 1], 'n', ['pair', [], {'first': ['@', 'get', ['n']], 'second': ['@', 'py:operator.mul', [], {'a': ['@', 'get', ['n']], 'b': 2}]}] ]]), (4, 8) )
         def test_help_shows_inert(self):            self.assertIn( 'pipeline                  : type Inert', self.child.help('execute') )
 
+    class TestMergedParamsInAction(unittest.TestCase):
+        """Merged parameters ("name+") meet expressions and the value cache."""
+
+        def setUp(self):
+            self.base   = ActionSource('base', { 'foo': { 'a': 1, 'doubled': ['@', 'py:operator.mul', [21, 2]] } })
+            self.child  = ActionSource('child', { 'foo+': { 'b': 2 }, 'size': ['@', 'py:len', [['@', 'get', 'foo']]] }, [self.base])
+
+        def test_expressions_in_merged_values_fire(self):   self.assertEqual( self.child['foo'], { 'a': 1, 'doubled': 42, 'b': 2 } )
+        def test_dig_into_expression_value(self):           self.assertEqual( self.child.dig('foo.doubled'), 42 )
+        def test_inherited_expression_cannot_be_added_to(self):   # its value is only known once computed
+            kid = ActionSource('kid', { 'bar+': { 'x': 1 } }, [ ActionSource('src', { 'bar': ['@', 'noop', [{ 'y': 2 }]] }) ])
+            self.assertRaisesRegex( TypeError, "inherits is an expression", kid.__getitem__, 'bar' )
+        def test_expression_top_up_refused(self):
+            self.assertRaisesRegex( TypeError, "bar\\+ is an expression", ActionSource('kid', { 'bar+': ['@', 'noop', [[1]]] }, [ ActionSource('src', { 'bar': [0] }) ]).__getitem__, 'bar' )
+        def test_cache_sees_change_deep_down(self):         # a value computed from a merged parameter is recomputed when any contributing layer changes
+            self.assertEqual( self.child['size'], 3 )
+            self.base['foo'] = { 'a': 1, 'doubled': 0, 'c': 3 }
+            self.assertEqual( self.child['size'], 4 )
+        def test_cache_sees_own_top_up_change(self):
+            self.assertEqual( self.child['size'], 3 )
+            self.child['foo+'] = { 'b': 2, 'e': 5 }
+            self.assertEqual( self.child['size'], 4 )
+        def test_preset_tops_up(self):
+            tool = ActionSource('tool', { 'foo': { 'a': 1 }, '_presets': { 'more': { 'foo+': { 'm': 7 } } } }, [self.base])
+            self.assertEqual( tool.call('get', ['foo'], { '_mix': ['more'] }), { 'a': 1, 'm': 7 } )
+        def test_call_edit_on_merged_view(self):    self.assertEqual( self.child.call('get', ['foo'], { 'foo+': { 'k': 0 } }), { 'a': 1, 'doubled': 42, 'b': 2, 'k': 0 } )
+
     if __name__ == '__main__':
         unittest.main(verbosity=2)

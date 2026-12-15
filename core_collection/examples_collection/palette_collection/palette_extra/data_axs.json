@@ -1,0 +1,11 @@
+{
+    "_parent_names": [ "palette_base" ],
+
+    "palette+": { "blue": "#00f", "green": null },
+
+    "favourites+": [ "blue" ],
+
+    "_presets": {
+        "dark": { "palette+": { "red": "#800", "blue": "#008" } }
+    }
+}

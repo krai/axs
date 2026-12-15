@@ -1,0 +1,11 @@
+{
+    "_parent_names": [
+        "core_collection"
+    ],
+    "_contained_entries": [
+        "palette_base",
+        "palette_extra",
+        "palette_warm",
+        "palette_mixed"
+    ]
+}
