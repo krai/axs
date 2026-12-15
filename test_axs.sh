@@ -167,6 +167,25 @@ assert "axs byname git_tool , clone --url=$BARE --newborn_entry_name=my_clone 2>
 assert "axs byname git_tool , clone --url=$TEMP_DIR/no_such_repo.git +quiet 2>&1 | grep '^RuntimeError:' | grep -o 'could not.*'" "could not clone $TEMP_DIR/no_such_repo.git, so the Entry 'no_such_repo' was removed"
 assert 'axs byname no_such_repo' 'null'
 assert 'ls "$AXS_WORK_COLLECTION" | grep -c no_such_repo' 0
+LAYOUTS="$TEMP_DIR/layouts_seed"                                                # a recipe: one Entry that clones a product, knows its file index, one preset per version
+git init -q -b main "$LAYOUTS" && echo one > "$LAYOUTS/conf.txt" && git -C "$LAYOUTS" add . && git -C "$LAYOUTS" -c user.name=axs -c user.email=axs@example.com commit -q -m one && git -C "$LAYOUTS" tag v1
+mkdir "$LAYOUTS/sub" && git -C "$LAYOUTS" mv conf.txt sub/conf.txt && echo two > "$LAYOUTS/sub/conf.txt" && git -C "$LAYOUTS" -c user.name=axs -c user.email=axs@example.com commit -q -am two
+git clone -q --bare "$LAYOUTS" "$TEMP_DIR/layouts.git"
+cat > "$TEMP_DIR/layout_recipe.json" <<RECIPE_END
+{ "_parent_names": [ "git_tool", "file_owner" ], "url": "$TEMP_DIR/layouts.git", "version_name": "main",
+  "newborn_entry_name": [ "@", "substitute", "layout_#{version_name}#" ], "newborn_parent_names": [ "git_repo", "layout_recipe" ],
+  "newborn_data": { "_mix": [ "@", "get", "version_name" ] }, "contained_files": { "conf": [ "sub", "conf.txt" ] },
+  "_presets": { "main": {}, "v1": { "version_name": "v1", "clone_options": "--branch v1", "contained_files+": { "conf": [ "conf.txt" ] } } } }
+RECIPE_END
+assert 'axs fresh_entry ---own_data="$(cat $TEMP_DIR/layout_recipe.json)" , attach , save layout_recipe' '["@", "call_on", [null, "byname", ["layout_recipe"]]]'
+assert 'axs byname layout_recipe , clone +v1 +quiet' '["@", "call_on", [null, "byname", ["layout_v1"]]]'
+assert 'axs byname layout_v1 , entry_data , get _mix' v1                          # the clone remembers its version (and not +quiet)
+assert 'cat "$(axs byname layout_v1 , abs_path_of conf)"' one
+assert 'axs byname layout_recipe , clone +quiet' '["@", "call_on", [null, "byname", ["layout_main"]]]'
+assert 'axs byname layout_main , rel_path_of conf' cloned_layouts/sub/conf.txt
+assert 'cat "$(axs byname layout_main , abs_path_of conf)"' two
+assert 'axs byname layout_v1 , missing_files' '[]'
+assert 'axs byname layout_v1 , rel_path_of conf --_mix=main' cloned_layouts/sub/conf.txt   # the other version's layout, for comparison
 if git -C "$AXS_DIR" rev-parse --git-dir >/dev/null 2>&1; then                  # the kernel Entry is a git_repo: its directory is the axs checkout
     assert 'axs get current_branch' "$(git -C "$AXS_DIR" branch --show-current)"
     assert 'axs get in_dir' "$AXS_DIR"

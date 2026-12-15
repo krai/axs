@@ -1,0 +1,44 @@
+{
+    "_parent_names":            [ "git_tool", "file_owner" ],
+
+    "url":                      "https://github.com/mlcommons/inference",
+    "clone_options":            "--depth 1",
+    "version_name":             "master",
+    "newborn_entry_name":       [ "@", "substitute", "mlperf_inference_#{version_name}#" ],
+    "newborn_parent_names":     [ "git_repo", "mlperf_inference_recipe" ],
+    "newborn_data":             { "_mix": [ "@", "get", "version_name" ] },
+
+    "contained_files": {
+        "mlperf_conf_file":                     [ "mlperf.conf" ],
+        "loadgen":                              [ "loadgen" ],
+        "vision_tools_dir":                     [ "vision", "classification_and_detection", "tools" ],
+        "classification_accuracy_script":       [ "vision", "classification_and_detection", "tools", "accuracy-imagenet.py" ],
+        "bert_code_root":                       [ "language", "bert" ],
+        "bert_accuracy_script":                 [ "language", "bert", "accuracy-squad.py" ],
+        "gptj_code_dir":                        [ "language", "gpt-j" ],
+        "llama2_reference_loadgen_script":      [ "language", "llama2-70b", "main.py" ],
+        "llama2_accuracy_script":               [ "language", "llama2-70b", "evaluate-accuracy.py" ],
+        "llama3_1_accuracy_script":             [ "language", "llama3.1-405b", "evaluate-accuracy.py" ],
+        "llama3_1_8b_cnndm_accuracy_script":    [ "language", "llama3.1-8b", "evaluation.py" ],
+        "mixtral_reference_script":             [ "language", "mixtral-8x7b", "main.py" ],
+        "diffusion_reference_script":           [ "text_to_image", "main.py" ],
+        "gpt_oss_code_dir":                     [ "language", "gpt-oss-120b" ],
+        "submission_accuracy_truncator_script": [ "tools", "submission", "truncate_accuracy_log.py" ],
+        "submission_checker_script":            [ "tools", "submission", "submission_checker", "main.py" ],
+        "submission_compliance_tests_dir":      [ "compliance" ]
+    },
+
+    "_presets": {
+        "master": {},
+        "v5_1": { "version_name": "v5_1", "clone_options": "--depth 1 --branch v5.1",
+                  "contained_files+": { "submission_checker_script": [ "tools", "submission", "submission_checker.py" ],
+                                        "gpt_oss_code_dir": null } },
+        "v5_0": { "version_name": "v5_0", "clone_options": "--depth 1 --branch v5.0",
+                  "contained_files+": { "submission_checker_script": [ "tools", "submission", "submission_checker.py" ],
+                                        "gpt_oss_code_dir": null, "llama3_1_8b_cnndm_accuracy_script": null } },
+        "v4_1": { "version_name": "v4_1", "clone_options": "--depth 1 --branch v4.1",
+                  "contained_files+": { "submission_checker_script": [ "tools", "submission", "submission_checker.py" ],
+                                        "gpt_oss_code_dir": null, "llama3_1_8b_cnndm_accuracy_script": null,
+                                        "llama3_1_accuracy_script": null } }
+    }
+}

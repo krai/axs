@@ -2,6 +2,7 @@
     "newborn_entry_name":       null,
     "newborn_parent_names":     [],
     "newborn_param_names":      [],
+    "newborn_data":             {},
     "newborn_file_name":        null,
 
     "newborn_entry":            [ "@", "claim_newborn" ],

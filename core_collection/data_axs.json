@@ -3,6 +3,7 @@
         "examples_collection",
         "essentials_collection",
         "shell_tools_collection",
+        "mlperf_collection",
         "db_storage_collection"
     ]
 }
