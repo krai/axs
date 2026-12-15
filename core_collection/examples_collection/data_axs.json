@@ -8,6 +8,7 @@
         "pyramid",
         "factorial",
         "greeting_writer",
-        "palette_collection"
+        "palette_collection",
+        "annotated_collection"
     ]
 }

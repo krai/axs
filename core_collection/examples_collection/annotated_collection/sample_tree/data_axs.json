@@ -1,0 +1,7 @@
+{
+    "_parent_names": [ "sample_index" ],
+
+    "file_name": [ "product" ],
+
+    "contained_files+": { "notes": [ "notes.txt" ] }
+}

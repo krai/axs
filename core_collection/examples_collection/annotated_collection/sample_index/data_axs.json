@@ -1,0 +1,13 @@
+{
+    "_parent_names": [ "file_owner" ],
+
+    "contained_files": {
+        "readme":   [ "docs", "readme.txt" ],
+        "manual":   [ "docs", "manual.pdf" ],
+        "numbers":  [ "data", "numbers.csv" ]
+    },
+
+    "_presets": {
+        "v2": { "contained_files+": { "numbers": [ "data", "numbers_v2.csv" ], "manual": null } }
+    }
+}

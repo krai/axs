@@ -230,6 +230,13 @@ assert 'axs byname palette_mixed , get favourites' '["red", "blue", "orange"]'  
 assert 'axs byname palette_base , get palette' '{"red": "#f00", "green": "#0f0"}'       # nothing stored changes
 assert_end merged_parameters
 
+assert 'axs byname sample_tree , get contained_files' '{"readme": ["docs", "readme.txt"], "manual": ["docs", "manual.pdf"], "numbers": ["data", "numbers.csv"], "notes": ["notes.txt"]}'   # the index's names, and one of its own
+assert 'axs byname sample_index , get contained_files +v2' '{"readme": ["docs", "readme.txt"], "numbers": ["data", "numbers_v2.csv"]}'   # a version of the layout, as a preset
+assert 'axs byname sample_tree , abs_path_of notes , __eq__ "$(axs byname sample_tree , get_path)/notes.txt"' true                 # get_path() itself leads into the product
+assert 'axs byname sample_tree , rel_path_of manual +v2 2>&1 | grep "^KeyError:"' "KeyError: \"[sample_tree] has no file named 'manual', only ['readme', 'numbers', 'notes']\""
+assert 'axs byname sample_tree , rel_path_of readme --_mix=v2' product/docs/readme.txt
+assert_end file_owner
+
 assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"
 assert 'axs noop --x+=1 --x+=2 2>&1 | grep "^ValueError:"' "ValueError: --x+ is given twice in the same call, as 1 and as 2 (to add several values at once, give a list: --x+,=first,second)"
 assert "axs noop ---arg='{\"a\": 1, \"a\": 2}' 2>&1 | grep '^ValueError:'" "ValueError: JSON object has the key 'a' twice, as 1 and as 2"

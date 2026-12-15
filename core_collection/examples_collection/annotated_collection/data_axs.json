@@ -1,0 +1,9 @@
+{
+    "_parent_names": [
+        "core_collection"
+    ],
+    "_contained_entries": [
+        "sample_index",
+        "sample_tree"
+    ]
+}

@@ -3,6 +3,7 @@
         "core_collection"
     ],
     "_contained_entries": [
-        "entry_creator"
+        "entry_creator",
+        "file_owner"
     ]
 }
