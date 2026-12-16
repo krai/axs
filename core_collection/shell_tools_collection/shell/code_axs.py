@@ -9,12 +9,15 @@
 """
 
 import os
+import shlex
 import subprocess
+import sys
 
 
 def run(cmd, in_dir=None, env=None, capture_output=False, split_to_lines=False, suppress_stderr=False, return_success=False):
     """Run cmd (a string for the shell, or a list of arguments run directly) in directory in_dir,
-        with the variables of env added to the current environment.
+        with the variables of env added to the current environment. The command is first shown on stderr, after "# ",
+        unless suppress_stderr is set.
         Returns whether it succeeded if return_success is set, otherwise its output if capture_output is set
         (trailing whitespace removed; split into a list of lines, none for no output, if split_to_lines is also set), otherwise its return code.
 
@@ -34,6 +37,8 @@ def run(cmd, in_dir=None, env=None, capture_output=False, split_to_lines=False, 
         cmd = [ str(argument) for argument in cmd ]
     if env:
         env = { **os.environ, **{ key: str(value) for key, value in env.items() } }
+    if not suppress_stderr:
+        print( '# ' + ( shlex.join(cmd) if type(cmd)==list else cmd ), file=sys.stderr, flush=True )
 
     completed_process = subprocess.run( cmd, shell=(type(cmd)!=list), cwd=in_dir, env=env,
                                         stdout=(subprocess.PIPE if capture_output else None),

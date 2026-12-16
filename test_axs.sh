@@ -11,7 +11,7 @@ TESTS_FAILED=0
 assert() {          # assert '<command>' '<expected output>'
     TESTS_RUN=$((TESTS_RUN+1))
     local actual
-    actual="$(eval "$1" 2>&1)"
+    actual="$(eval "$1" 2>>"$TEMP_DIR/stderr.log")"           # results only: what goes to stderr (such as the commands shell runs) is logged
     if [ "$actual" != "$2" ]; then
         TESTS_FAILED=$((TESTS_FAILED+1))
         printf 'FAIL: %s\n  expected: %s\n  actual:   %s\n' "$1" "$2" "$actual"
@@ -126,6 +126,9 @@ assert 'axs noop --arg=+abc' '+abc'
 assert 'axs noop +5' 5
 assert 'axs byname shell , run +capture +lines --split_to_lines- , __len__' 12          # call parameters beat presets
 assert 'axs byname shell , run +nope 2>&1 | grep "^ValueError:"' "ValueError: [shell] has no preset 'nope', the known ones are: ['capture', 'lines', 'quiet', 'succeeded', 'silent']"
+assert 'axs byname shell , run --who=Bob +capture 2>&1 >/dev/null' '# echo Hello, Bob'   # the command is shown on stderr before it runs, as substituted
+assert "axs byname shell , run ---cmd='[\"printf\", \"a b\"]' +capture 2>&1 >/dev/null" "# printf 'a b'"   # a list of arguments, quoted as a shell would need
+assert 'axs byname shell , run "echo hi" +quiet 2>&1 >/dev/null' ''                  # +quiet silences it too
 assert_end presets
 
 REPO="$TEMP_DIR/my_repo"                                                         # a throwaway git repository that is also a git_repo Entry
