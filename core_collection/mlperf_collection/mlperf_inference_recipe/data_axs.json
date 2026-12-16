@@ -6,7 +6,7 @@
     "version_name":             "master",
     "newborn_entry_name":       [ "@", "substitute", "mlperf_inference_#{version_name}#" ],
     "newborn_parent_names":     [ "git_repo", "mlperf_inference_recipe" ],
-    "newborn_data":             { "_mix": [ "@", "get", "version_name" ] },
+    "newborn_data":             { "_mix": [ "@", "get", "version_name" ], "presets+": {} },
 
     "contained_files": {
         "mlperf_conf_file":                     [ "mlperf.conf" ],
@@ -28,7 +28,7 @@
         "submission_compliance_tests_dir":      [ "compliance" ]
     },
 
-    "_presets": {
+    "presets+": {
         "master": {},
         "v5_1": { "version_name": "v5_1", "clone_options": "--depth 1 --branch v5.1",
                   "contained_files+": { "submission_checker_script": [ "tools", "submission", "submission_checker.py" ],

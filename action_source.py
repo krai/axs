@@ -328,19 +328,19 @@ class ActionSource(ParamSource):
 
     def preset_layers(self, preset_names):
         """Return the data of the named presets (a name or a list of names), in the order given, as fresh copies ready to become layers.
-            A preset is defined under its name in the _presets dictionary of this object or of any of its ancestors, the first definition
-            found in the hierarchy winning (see hierarchy_generator()), so a child can add presets and redefine some of its parents' ones.
+            A preset is defined under its name in presets, a merged parameter (see ParamSource._contribution()): an Entry declares its own
+            as "presets+", so a child adds presets to its parents', redefines some of them, or removes one with null.
             A definition is either a dictionary of parameters, or a list of names of other presets, which stands for them all, in that order.
             Expressions in presets are copied unfired: they fire later, on the call that asks for them.
             Raises ValueError for an unknown preset (listing the known ones) and for a combination that includes itself.
         """
+        definitions = []                                # looked up only if some preset is named
         def expanded(names, expanding):
             layers = []
             for name in ( [names] if type(names)==str else names or [] ):
-                definitions = [ ancestor.own_data()['_presets'] for ancestor in unique_hierarchy(self)
-                                if type(ancestor.own_data().get('_presets'))==dict and name in ancestor.own_data()['_presets'] ]
-                if not definitions:
-                    raise ValueError(f"[{self.get_name()}] has no preset '{name}', the known ones are: {self.preset_names()}")
+                definitions[:] = definitions or [ self.preset_definitions() ]
+                if name not in definitions[0]:
+                    raise ValueError(f"[{self.get_name()}] has no preset '{name}', the known ones are: {list(definitions[0])}")
                 if name in expanding:
                     raise ValueError(f"[{self.get_name()}] preset '{name}' includes itself")
                 definition = definitions[0][name]
@@ -349,16 +349,22 @@ class ActionSource(ParamSource):
         return expanded(preset_names, [])
 
 
+    def preset_definitions(self):
+        """Return the presets this object knows, as stored, unfired (see preset_layers()): {} if none.
+        """
+        try:
+            return self._stored_value('presets')
+        except KeyError:
+            return {}
+
+
     def preset_names(self):
-        """Return the names of the presets this object knows, its own first, then its ancestors' (see preset_layers()).
+        """Return the names of the presets this object knows: its ancestors' first, then the ones it adds (see preset_layers()).
 
             Usage examples:
                 axs byname shell , preset_names                                          # => ["capture", "lines", "quiet", "succeeded", "silent"]
         """
-        names = []
-        for ancestor in unique_hierarchy(self):
-            names += [ name for name in (ancestor.own_data().get('_presets') or {}) if name not in names ]
-        return names
+        return list( self.preset_definitions() )
 
 
     def help(self, action_name: str = None) -> str:
@@ -792,26 +798,26 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
 
         def test_methods_see_call_params(self):     self.assertEqual( self.child.call('get', ['xyz'], {'xyz': 123}), 123 )
         def presets_family(self):
-            tool = ActionSource('tool', { 'a': 1, 'b': 2, 'c': 3, '_presets': { 'big_a': {'a': 100}, 'big_b': {'b': 200}, 'other_a': {'a': 7},
+            tool = ActionSource('tool', { 'a': 1, 'b': 2, 'c': 3, 'presets+': { 'big_a': {'a': 100}, 'big_b': {'b': 200}, 'other_a': {'a': 7},
                                                                               'both': ['big_a', 'big_b'], 'loop': ['loop'],
                                                                               'computed': {'c': ['@', 'get', ['b']]} } }, [self.base])
-            kid  = ActionSource('kid', { '_mix': ['big_a'], '_presets': { 'big_b': {'b': 9} } }, [tool])
+            kid  = ActionSource('kid', { '_mix': ['big_a'], 'presets+': { 'big_b': {'b': 9} } }, [tool])
             return tool, kid
         def test_preset_applied(self):              self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix': ['big_a']}), 105 )
         def test_preset_name_alone(self):           self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix': 'big_a'}), 105 )
         def test_later_preset_wins(self):           self.assertEqual( [self.presets_family()[0].call('get', ['a'], {'_mix': names}) for names in (['big_a', 'other_a'], ['other_a', 'big_a'])], [7, 100] )
-        def test_call_params_beat_presets(self):    self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix': ['big_a'], 'a': 0}), 5 )
+        def test_call_params_beatpresets(self):    self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix': ['big_a'], 'a': 0}), 5 )
         def test_preset_combination(self):          self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix': ['both']}), 303 )
         def test_preset_expressions_fire_late(self): self.assertEqual( self.presets_family()[0].call('get', ['c'], {'_mix': ['computed', 'big_b']}), 200 )
-        def test_presets_defined_by_ancestors(self): self.assertEqual( self.presets_family()[1].call('add3', [], {'_mix': ['other_a']}), 12 )
+        def testpresets_defined_by_ancestors(self): self.assertEqual( self.presets_family()[1].call('add3', [], {'_mix': ['other_a']}), 12 )
         def test_combination_sees_redefinitions(self): self.assertEqual( self.presets_family()[1].call('add3', [], {'_mix': ['both']}), 112 )   # kid's big_b
         def test_own_definition_wins(self):         self.assertEqual( self.presets_family()[1].call('get', ['b'], {'_mix': ['big_b']}), 9 )
-        def test_default_presets(self):             self.assertEqual( self.presets_family()[1].call('get', ['a']), 100 )
-        def test_call_presets_replace_defaults(self): self.assertEqual( self.presets_family()[1].call('get', ['a'], {'_mix': []}), 1 )
+        def test_defaultpresets(self):             self.assertEqual( self.presets_family()[1].call('get', ['a']), 100 )
+        def test_callpresets_replace_defaults(self): self.assertEqual( self.presets_family()[1].call('get', ['a'], {'_mix': []}), 1 )
         def test_nested_calls_skip_defaults(self):  self.assertEqual( self.presets_family()[1].call('execute', [[ ['get', ['a']] ]]), 100 )
         def test_nested_call_keeps_call_params(self): self.assertEqual( self.presets_family()[1].call('call', ['get', ['a']], {'a': 5}), 5 )   # defaults are not re-applied above them
         def test_nested_call_on_override(self):     self.assertEqual( self.presets_family()[1].call('call', ['get', ['a']], {'q': 1}), 100 )   # the outer layer holds the defaults
-        def test_nested_call_own_presets(self):     self.assertEqual( self.presets_family()[1].call('call', ['get', ['a'], {'_mix': ['other_a']}]), 7 )
+        def test_nested_call_ownpresets(self):     self.assertEqual( self.presets_family()[1].call('call', ['get', ['a'], {'_mix': ['other_a']}]), 7 )
         def test_mix_edit_adds_to_defaults(self):   self.assertEqual( self.presets_family()[1].call('add3', [], {'_mix+': ['big_b']}), 112 )      # big_a by default, kid's big_b added
         def test_mix_edit_to_single_name(self):     self.assertEqual( self.presets_family()[0].call('get', ['_mix'], {'_mix': 'big_a', '_mix+': ['big_b']}), ['big_a', 'big_b'] )
         def test_mix_edit_without_defaults(self):   self.assertEqual( self.presets_family()[0].call('add3', [], {'_mix+': ['big_b']}), 204 )
@@ -822,10 +828,14 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_presets_change_nothing(self):
             tool = self.presets_family()[0]
             tool.call('add3', [], {'_mix': ['both']})
-            self.assertEqual( (tool['a'], tool['b'], tool.own_data()['_presets']['big_a']), (1, 2, {'a': 100}) )
-        def test_edits_start_from_presets(self):    self.assertEqual( self.presets_family()[0].call('get', ['a'], {'_mix': ['big_a'], 'a+': 1}), 101 )
+            self.assertEqual( (tool['a'], tool['b'], tool.own_data()['presets+']['big_a']), (1, 2, {'a': 100}) )
+        def test_edits_start_frompresets(self):    self.assertEqual( self.presets_family()[0].call('get', ['a'], {'_mix': ['big_a'], 'a+': 1}), 101 )
         def test_presets_never_reach_kwargs(self):  self.assertEqual( self.base.call('with_kwargs', [], {'_mix': [], 'w': 3}), (1, {'w': 3}) )
-        def test_unknown_preset(self):              self.assertRaisesRegex( ValueError, r"no preset 'nope', the known ones are: \['big_b', 'big_a', 'other_a', 'both', 'loop', 'computed'\]", self.presets_family()[1].call, 'get', ['a'], {'_mix': ['nope']} )
+        def test_unknown_preset(self):              self.assertRaisesRegex( ValueError, r"no preset 'nope', the known ones are: \['big_a', 'big_b', 'other_a', 'both', 'loop', 'computed'\]", self.presets_family()[1].call, 'get', ['a'], {'_mix': ['nope']} )
+        def test_preset_removed_by_child(self):         # presets is a merged parameter: null removes an inherited preset
+            pruned = ActionSource('pruned', { 'presets+': { 'other_a': None } }, [ self.presets_family()[0] ])
+            self.assertEqual( ('other_a' in pruned.preset_names(), 'big_a' in pruned.preset_names()), (False, True) )
+            self.assertRaisesRegex( ValueError, "no preset 'other_a'", pruned.call, 'get', ['a'], {'_mix': ['other_a']} )
         def test_preset_loop(self):                 self.assertRaisesRegex( ValueError, "includes itself", self.presets_family()[0].call, 'get', ['a'], {'_mix': ['loop']} )
         def test_own_data_is_the_calls(self):       self.assertEqual( (self.child.call('own_data', [], {'q': 1}), self.child.call('entry_data', [], {'q': 1})), ({'q': 1}, {'b': 20}) )
         def test_entry_parents_through_call(self):  self.assertEqual( (self.child.call('entry_parents', [], {'q': 1}), self.child.call('parent_objects', [], {'q': 1})[0] is self.child), ([self.base], True) )
@@ -989,7 +999,7 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
             self.child['foo+'] = { 'b': 2, 'e': 5 }
             self.assertEqual( self.child['size'], 4 )
         def test_preset_tops_up(self):
-            tool = ActionSource('tool', { 'foo': { 'a': 1 }, '_presets': { 'more': { 'foo+': { 'm': 7 } } } }, [self.base])
+            tool = ActionSource('tool', { 'foo': { 'a': 1 }, 'presets+': { 'more': { 'foo+': { 'm': 7 } } } }, [self.base])
             self.assertEqual( tool.call('get', ['foo'], { '_mix': ['more'] }), { 'a': 1, 'm': 7 } )
         def test_call_edit_on_merged_view(self):    self.assertEqual( self.child.call('get', ['foo'], { 'foo+': { 'k': 0 } }), { 'a': 1, 'doubled': 42, 'b': 2, 'k': 0 } )
 

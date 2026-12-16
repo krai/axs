@@ -3,7 +3,7 @@
     "greeting": "Hello",
     "who": "world",
 
-    "_presets": {
+    "presets+": {
         "capture":      { "capture_output": true },
         "lines":        { "capture_output": true, "split_to_lines": true },
         "quiet":        { "suppress_stderr": true },

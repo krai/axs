@@ -100,7 +100,9 @@ def laid_over(top, bottom, none_removes=False):
     """Return top laid over bottom, both left unchanged: where top is a dictionary, its keys are added to bottom's (if bottom is one),
         dictionaries under the same key being laid over each other the same way, one level down; anything else in top wins.
         A missing top (MISSING) leaves bottom as it is. With none_removes (for a top-up, "name+"), a key whose value in top is None
-        is removed instead; without it (for the union of parents' contributions), None is a value like any other.
+        is removed instead; without it (for the union of parents' contributions), None is a value like any other. A value in top
+        with no counterpart in bottom is taken as written, so the Nones inside it stay (they may be meant for a later top-up,
+        as in a preset's "contained_files+").
     """
     if top is MISSING:
         return bottom
@@ -110,8 +112,10 @@ def laid_over(top, bottom, none_removes=False):
     for key, value in top.items():
         if value is None and none_removes:
             result.pop(key, None)
+        elif key in result:
+            result[key] = laid_over(value, result[key], none_removes)
         else:
-            result[key] = laid_over(value, result.get(key, MISSING), none_removes)
+            result[key] = value             # nothing to lay it over: kept as written, any None deeper in it too
     return result
 
 
@@ -915,6 +919,9 @@ if __name__ == '__main__' or 'unittest' in sys.modules:    # run as a script, or
         def test_empty_top_up_binds_parents(self):  self.assertEqual( ParamSource('binder', { 'foo+': {} }, [self.right, self.left])['foo'], { 'a': 1, 'b': 2, 'c': 3, 'shared': 'right' } )
         def test_plain_value_replaces_all(self):    self.assertEqual( ParamSource('own', { 'foo': { 'z': 0 } }, [self.left, self.right])['foo'], { 'z': 0 } )
         def test_none_removes(self):                self.assertEqual( ParamSource('less', { 'foo+': { 'a': None, 'shared': None } }, [self.left])['foo'], { 'b': 2 } )
+        def test_none_kept_where_nothing_to_remove(self):   # a preset that tops up later keeps its nulls when presets are merged
+            kid = ParamSource('kid', { 'presets+': { 'v2': { 'files+': { 'manual': None } } } }, [ ParamSource('base', { 'presets': { 'v1': {} } }) ])
+            self.assertEqual( kid['presets'], { 'v1': {}, 'v2': { 'files+': { 'manual': None } } } )
         def test_nested_merge(self):                self.assertEqual( ParamSource('kid', { 'deep+': { 'x': { 'q': 2 } } }, [self.base])['deep'], { 'x': { 'p': 1, 'q': 2 } } )
         def test_nothing_stored_is_changed(self):
             self.child['foo']; ParamSource('less', { 'foo+': { 'a': None } }, [self.left])['foo']

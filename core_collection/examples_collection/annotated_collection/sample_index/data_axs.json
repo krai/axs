@@ -7,7 +7,7 @@
         "numbers":  [ "data", "numbers.csv" ]
     },
 
-    "_presets": {
+    "presets+": {
         "v2": { "contained_files+": { "numbers": [ "data", "numbers_v2.csv" ], "manual": null } }
     }
 }

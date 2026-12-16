@@ -11,7 +11,7 @@
     "newborn_param_names":      [ "url", "repo_name" ],
     "newborn_file_name":        [ "@", "substitute", [[ "cloned_#{repo_name}#" ]] ],
 
-    "_presets": {
+    "presets+": {
         "current_branch":   { "git_args": "branch --show-current", "capture_output": true },
         "head_commit":      { "git_args": "rev-parse --short HEAD", "capture_output": true, "suppress_stderr": true },
         "changed_files":    { "git_args": "status --porcelain", "capture_output": true, "split_to_lines": true },

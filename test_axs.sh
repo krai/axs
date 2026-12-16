@@ -140,7 +140,7 @@ assert "axs bypath $REPO , get is_clean" false
 assert "axs bypath $REPO , get changed_files" '["?? new_file"]'
 assert "axs byname git_tool , get current_branch --in_dir=$REPO" main               # git_tool works anywhere it is told to
 assert "axs byname git_tool , run --git_args=--version +capture , startswith 'git version'" 'true'
-assert "axs byname git_tool , preset_names" '["current_branch", "head_commit", "changed_files", "is_clean", "pull", "push", "log", "show", "capture", "lines", "quiet", "succeeded", "silent"]'
+assert "axs byname git_tool , preset_names" '["capture", "lines", "quiet", "succeeded", "silent", "current_branch", "head_commit", "changed_files", "is_clean", "pull", "push", "log", "show"]'
 BARE="$TEMP_DIR/bare_remote.git"                                                # +push into a throwaway bare repository
 git init -q --bare "$BARE" && git -C "$REPO" remote add origin "$BARE" && git -C "$REPO" push -q -u origin main 2>/dev/null
 git -C "$REPO" add . && git -C "$REPO" -c user.name=axs -c user.email=axs@example.com commit -q -m second
@@ -174,8 +174,8 @@ git clone -q --bare "$LAYOUTS" "$TEMP_DIR/layouts.git"
 cat > "$TEMP_DIR/layout_recipe.json" <<RECIPE_END
 { "_parent_names": [ "git_tool", "file_owner" ], "url": "$TEMP_DIR/layouts.git", "version_name": "main",
   "newborn_entry_name": [ "@", "substitute", "layout_#{version_name}#" ], "newborn_parent_names": [ "git_repo", "layout_recipe" ],
-  "newborn_data": { "_mix": [ "@", "get", "version_name" ] }, "contained_files": { "conf": [ "sub", "conf.txt" ] },
-  "_presets": { "main": {}, "v1": { "version_name": "v1", "clone_options": "--branch v1", "contained_files+": { "conf": [ "conf.txt" ] } } } }
+  "newborn_data": { "_mix": [ "@", "get", "version_name" ], "presets+": {} }, "contained_files": { "conf": [ "sub", "conf.txt" ] },
+  "presets+": { "main": {}, "v1": { "version_name": "v1", "clone_options": "--branch v1", "contained_files+": { "conf": [ "conf.txt" ] } } } }
 RECIPE_END
 assert 'axs fresh_entry ---own_data="$(cat $TEMP_DIR/layout_recipe.json)" , attach , save layout_recipe' '["@", "call_on", [null, "byname", ["layout_recipe"]]]'
 assert 'axs byname layout_recipe , clone +v1 +quiet' '["@", "call_on", [null, "byname", ["layout_v1"]]]'
