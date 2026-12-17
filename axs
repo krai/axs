@@ -48,17 +48,26 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))     # the kernel
 from stored_entry import kernel, pickle_struct
 
 
+JSON_NUMBER = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$')     # what JSON calls a number, and nothing else
+
+
 def to_num_or_not_to_num(text):
-    """Convert a string into an int or a float if it looks like one. A string in double quotes stays a string, without the quotes.
+    """Convert text into an int or a float if it is written as JSON writes a number (an optional minus, digits without leading zeros,
+        an optional fraction and exponent), so that what is typed, stored and printed agree: 5, -3, 2.5 and 1e3 are numbers,
+        while 007, 1_000, +5, .5, nan and infinity stay strings. Text in double quotes stays a string, without the quotes
+        (say, a version "1.10" that 1.1 would spoil).
+
+        Usage examples:
+            axs noop --,=5,-3,2.5,1e3                                                # => [5, -3, 2.5, 1000.0]
+            axs noop --,=007,1_000,+5,.5,nan,infinity                                # => ["007", "1_000", "+5", ".5", "nan", "infinity"]
+            axs noop --,=1.10,'"1.10"'                                               # => [1.1, "1.10"]
     """
     if len(text)>1 and text.startswith('"') and text.endswith('"'):
         return text[1:-1]
-    for number_type in (int, float):
-        try:
-            return number_type(text)
-        except ValueError:
-            pass
-    return text
+    match = JSON_NUMBER.match(text)
+    if not match:
+        return text
+    return int(text) if not (match.group(2) or match.group(3)) else float(text)
 
 
 def parse_delimited(delimiters, text):

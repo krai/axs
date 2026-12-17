@@ -123,12 +123,16 @@ assert 'axs byname shell , get _mix --_mix+,=capture,quiet' '["capture", "quiet"
 assert 'axs byname shell , get _mix +lines --_mix+=quiet 2>&1 | grep "^ValueError:"' "ValueError: --_mix+ is given twice in the same call, as 'quiet' and as ['lines'] (by +name)"
 assert "axs noop '\"+abc\"'" '+abc'                                                  # a genuine plus: as a JSON string, or as an option value
 assert 'axs noop --arg=+abc' '+abc'
-assert 'axs noop +5' 5
+assert 'axs noop +5' +5                                                          # not a preset name, and not a number either: JSON numbers have no plus
 assert 'axs byname shell , run +capture +lines --split_to_lines- , __len__' 12          # call parameters beat presets
 assert 'axs byname shell , run +nope 2>&1 | grep "^ValueError:"' "ValueError: [shell] has no preset 'nope', the known ones are: ['capture', 'lines', 'quiet', 'succeeded', 'silent']"
 assert 'axs byname shell , run --who=Bob +capture 2>&1 >/dev/null' '# echo Hello, Bob'   # the command is shown on stderr before it runs, as substituted
 assert "axs byname shell , run ---cmd='[\"printf\", \"a b\"]' +capture 2>&1 >/dev/null" "# printf 'a b'"   # a list of arguments, quoted as a shell would need
 assert 'axs byname shell , run "echo hi" +quiet 2>&1 >/dev/null' ''                  # +quiet silences it too
+assert 'axs noop --,=5,-3,2.5,1e3' '[5, -3, 2.5, 1000.0]'                          # numbers are what JSON calls numbers
+assert 'axs noop --,=007,1_000,+5,.5,nan,infinity' '["007", "1_000", "+5", ".5", "nan", "infinity"]'
+assert "axs noop --,=1.10,'\"1.10\"'" '[1.1, "1.10"]'                              # double quotes keep a string
+assert "axs noop '\"5\"' , __add__ x" "5x"                                          # a string: adding concatenates
 assert_end presets
 
 REPO="$TEMP_DIR/my_repo"                                                         # a throwaway git repository that is also a git_repo Entry
