@@ -160,7 +160,10 @@ assert "axs bypath $REPO , get cmd +log" 'git log --graph --stat --decorate --al
 assert "axs bypath $REPO , get cmd +show" 'git show HEAD'
 git -C "$BARE" symbolic-ref HEAD refs/heads/main                                 # so that clones check out main
 assert "axs byname git_tool , clone --url=$BARE --newborn_entry_name=my_clone +quiet" '["@", "call_on", [null, "byname", ["my_clone"]]]'   # a newborn of entry_creator
-assert 'axs byname my_clone , entry_data' "{\"_parent_names\": [\"git_repo\"], \"url\": \"$BARE\", \"repo_name\": \"bare_remote\", \"file_name\": [\"cloned_bare_remote\"]}"
+assert 'axs byname my_clone , get url' "$BARE"
+assert 'axs byname my_clone , get file_name' '["cloned_bare_remote"]'
+assert 'axs byname my_clone , dig _reproduce.@' "[\"@\", \"call_on\", [\"git_tool\", \"clone\", [], [\"quiet\"]], {\"url\": \"$BARE\", \"newborn_entry_name\": \"my_clone\"}]"   # every newborn records how it was made
+assert 'axs byname my_clone , dig _run_facts.action_from' git_tool
 assert 'axs byname my_clone , get current_branch' main
 assert 'axs byname my_clone , get is_clean' 'true'                                  # the Entry's data_axs.json is outside the repository
 assert "axs byname my_clone , run --git_args='log -1 --format=%s' +capture" second
@@ -222,7 +225,12 @@ fi
 assert_end frozen_layers
 
 assert 'axs byname greeting_writer , write --who=Alice' '["@", "call_on", [null, "byname", ["greeting_for_Alice"]]]'   # entry_creator: a producer makes a newborn
-assert 'axs byname greeting_for_Alice , entry_data' '{"greeting": "Hello", "who": "Alice", "file_name": ["greeting.txt"]}'
+assert 'axs byname greeting_for_Alice , get who' Alice
+assert 'axs byname greeting_for_Alice , dig _reproduce.@' '["@", "call_on", ["greeting_writer", "write", []], {"who": "Alice"}]'   # how it was made, for free
+assert 'axs byname greeting_for_Alice , get _reproduce --_reproduce.@.named_params.who=Zoe' '["@", "call_on", [null, "byname", ["greeting_for_Zoe"]]]'   # replayed, steered
+assert 'axs byname greeting_for_Alice , get _reproduce 2>&1 | grep "^FileExistsError:" | grep -o "already has.*"' "already has an Entry named 'greeting_for_Alice'"   # unsteered, it would only collide
+assert 'axs byname greeting_for_Alice , dig _run_facts.axs.version' "$(axs version)"
+assert 'axs byname greeting_writer , write --who=Ivy ,= get write , dig _reproduce.@' '["@", "call_on", ["greeting_writer", "write", []], {"who": "Ivy"}]'   # recorded as the step's call under ,= too
 assert 'cat "$(axs byname greeting_for_Alice , get_path)"' 'Hello, Alice'            # the product, one level below the Entry's own files
 assert 'ls "$AXS_WORK_COLLECTION" | grep -c greeting_for_Alice' 1                    # made once, though asked for twice
 assert 'axs byname greeting_writer , write --who=Carol --newborn_parent_names,=foo , entry_data , get _parent_names' '["foo"]'

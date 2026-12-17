@@ -143,7 +143,6 @@ def frozen_layer(layer: Inert, action_name, pos_params: Inert, result: Inert, lo
         data.setdefault(path, kept(value))
     data[result_name] = kept(result)
 
-    commit = __real_entry__.call('get', ['head_commit'])
     if producer is __real_entry__ or ( producer.get_name() and __real_entry__.call('byname', [producer.get_name()]) is producer ):
         data['_reproduce'] = [ '@', 'call_on', [ None if producer is __real_entry__ else producer.get_name(), action_name, list(pos_params) ]
                                                + ( [ presets ] if presets else [] ), request ]
@@ -153,8 +152,7 @@ def frozen_layer(layer: Inert, action_name, pos_params: Inert, result: Inert, lo
         'read':         read,
         'presets':      presets,
         'environment':  { entry.get_name(): fingerprint(entry) for entry in consulted.values() },
-        'axs':          { 'version': __real_entry__.call('version'), 'commit': commit or None,
-                          'clean': __real_entry__.call('get', ['is_clean']) if commit else None },
+        'axs':          __real_entry__.call('axs_facts'),
         'host':         socket.gethostname(),
         'pid':          os.getpid(),
         'python':       platform.python_version(),
@@ -162,3 +160,15 @@ def frozen_layer(layer: Inert, action_name, pos_params: Inert, result: Inert, lo
         'duration':     round(finished - started, 6),
     }
     return __real_entry__.call('fresh_entry', [], { 'own_data': data })
+
+
+def axs_facts(__real_entry__):
+    """Return what identifies this axs: its version, and, if the kernel Entry is a git checkout, its commit and whether it is clean.
+
+        Usage examples:
+            axs axs_facts , __contains__ commit                                      # => true
+    """
+    commit = __real_entry__.call('get', ['head_commit'])
+    return { 'version':  __real_entry__.call('version'),
+             'commit':   commit or None,
+             'clean':    __real_entry__.call('run', [], { '_mix': [ 'is_clean', 'quiet' ] }) if commit else None }

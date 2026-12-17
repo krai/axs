@@ -322,8 +322,23 @@ class ActionSource(ParamSource):
         apply_edits( [ edit for edit in edits if not is_mix_edit(edit) ], base )      # other edits start from what the presets give
 
         call_override   = type(self)(own_data=override_data, parent_objects=[base], is_override=True)
+        call_override.call_action_name, call_override.call_pos_params = action_name, list(pos_params)     # a call layer (see outermost_call_layer())
         action_object   = call_override.find_action(action_name)
         return feed( *prep(action_object, pos_params, plain_params, call_override) )
+
+
+    def outermost_call_layer(self):
+        """Return the outermost call layer among this object and the overrides beneath it, or None: a call layer is the override
+            call() makes for a call's own parameters, which also knows the call's action_name and positional parameters
+            (call_action_name, call_pos_params). As every call on an override is made on top of the one it is made from,
+            this is the call that started the chain: say, the producer's call that a newborn is being made for (see entry_creator).
+        """
+        outermost, layer = None, self
+        while layer.is_override():
+            if hasattr(layer, 'call_action_name'):
+                outermost = layer
+            layer = layer.parent_objects()[0]
+        return outermost
 
 
     def preset_layers(self, preset_names):
@@ -574,6 +589,7 @@ class ActionSource(ParamSource):
                 FIRING_STACK.append(frame)          # from here on every lookup is noted (see record_dependency())
                 try:
                     layer  = current_object.call('get', ['__entry__'], named_params)    # the layer this step's own parameters form
+                    layer.call_action_name, layer.call_pos_params = action_name, list(pos_params)   # it stands for the step's call
                     result = layer.call(action_name, pos_params)
                 finally:
                     FIRING_STACK.remove(frame)
