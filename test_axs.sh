@@ -271,6 +271,35 @@ assert 'axs byname sample_tree , rel_path_of manual +v2 2>&1 | grep "^KeyError:"
 assert 'axs byname sample_tree , rel_path_of readme --_mix=v2' product/docs/readme.txt
 assert_end file_owner
 
+assert 'axs all_byquery palette_base , __len__' 3                                # a bare word: has an ancestor of that name
+assert 'axs byquery palette_base,!palette_warm , get_name' palette_extra         # !word: has none
+assert 'axs byquery palette.blue=#00f , get_name' palette_extra                   # values are found as merged, inherited and topped up
+assert 'axs byquery palette.green. , get_name' palette_base                       # palette_extra removed it
+assert 'axs byquery palette.red=#f00,palette.green!. , get_name' palette_extra
+assert 'axs byquery palette_base,favourites:orange , get_name' palette_mixed      # a list containing
+assert "axs byquery 'palette.orange>=#f80,palette.orange<#f81,palette_extra' , get_name" palette_mixed
+assert 'axs byquery palette.red=#800 , get_name' palette_dark                     # an Entry's own default presets apply
+assert 'axs byquery palette.red=#800,!+dark' null
+assert 'axs byquery ,+dark , get_name' palette_dark                               # +name: made with that preset (a leading comma keeps it from the call)
+assert 'axs byquery palette_base,,+dark, , get_name' palette_dark                 # empty conditions match anything
+assert 'axs byquery palette_extra,!+dark , get_name' palette_mixed
+assert 'axs byquery +dark 2>&1 | grep -o "has no preset .dark."' "has no preset 'dark'"   # on its own, +dark is a preset for the call itself
+assert 'axs byquery palette_base,palette_warm , get_name' palette_mixed          # two parents, one Entry
+assert 'axs all_byquery git_repo , __getitem__ -1 , get_path' "$(axs get_path)"     # the kernel is a git_repo too, but comes last
+assert 'axs all_byquery sample_tree' []                                           # an Entry is not its own ancestor
+assert "axs byquery '_parent_names:palette_extra' , get_name" palette_mixed      # underscore names are its own
+assert "axs byquery 'height>5,height<=6,a=3' , get_name" pyramid               # numbers compare as numbers
+assert 'axs byquery height=6.0 , get_name' pyramid
+assert "axs byquery 'a=3,height<6'" null                                           # strictly less
+assert 'axs byquery a=3,height+,no_such-,no_such!=1 , get_name' pyramid          # nothing stored is false, and differs from anything
+assert 'axs byquery a=3,height-' null
+assert 'axs byquery height=\"6\"' null                                            # a string is not a number
+assert 'axs byquery a=3,volume.' null                                             # a computed value is not fired, and matches nothing
+assert "axs byquery 'no_such=\"a,b\"'" null                                       # a comma in quotes is part of the value
+assert 'axs byquery a=b=c 2>&1 | grep -c "^SyntaxError"' 0                        # the value is "b=c"
+assert "axs byquery 'not a condition' 2>&1 | grep '^SyntaxError:'" "SyntaxError: cannot understand the condition 'not a condition' in the query 'not a condition'"
+assert_end byquery
+
 assert 'axs noop --alpha=2 --beta=7 --alpha=5 2>&1 | grep "^ValueError:"' "ValueError: --alpha is given twice in the same call, as 2 and as 5"
 assert 'axs noop --x+=1 --x+=2 2>&1 | grep "^ValueError:"' "ValueError: --x+ is given twice in the same call, as 1 and as 2 (to add several values at once, give a list: --x+,=first,second)"
 assert "axs noop ---arg='{\"a\": 1, \"a\": 2}' 2>&1 | grep '^ValueError:'" "ValueError: JSON object has the key 'a' twice, as 1 and as 2"

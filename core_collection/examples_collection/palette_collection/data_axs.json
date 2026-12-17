@@ -6,6 +6,7 @@
         "palette_base",
         "palette_extra",
         "palette_warm",
-        "palette_mixed"
+        "palette_mixed",
+        "palette_dark"
     ]
 }

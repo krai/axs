@@ -16,6 +16,9 @@ from action_source import ActionSource
 from param_source import on_real_entry, Inert
 
 
+NAMES_SEEN = []     # while a query walks from the kernel Entry: {name: the first Entry of that name}, which byname() would find too
+
+
 class Entry(ActionSource):
     """An object of Entry class is an ActionSource that can be stored by a storage backend.
 
@@ -221,7 +224,9 @@ class Entry(ActionSource):
             try:
                 resolved_parents = []
                 for parent_name in (parent_names or []):
-                    parent_object = kernel().call('byname', [parent_name])
+                    parent_object = next( (names[parent_name] for names in NAMES_SEEN if parent_name in names), None )
+                    if parent_object is None:
+                        parent_object = kernel().call('byname', [parent_name])
                     if parent_object is None:
                         raise LookupError(f"[{self.get_name()}] cannot find the parent named '{parent_name}'")
                     resolved_parents.append(parent_object)
